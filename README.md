@@ -1,0 +1,68 @@
+# EasyPhone
+
+EasyPhone is a self-hosted, LAN-accessible Android screen viewer. Android phones connect to a Linux host by USB; a Dockerized service discovers them through ADB and serves a browser UI for live viewing.
+
+The initial design targets `linux/amd64` and `linux/arm64` images. USB passthrough is a host configuration requirement: Docker does not make a phone visible unless the Linux host and container can access its USB device nodes.
+
+## Development documentation
+
+- [Architecture, development plan, and deployment guide](docs/DEVELOPMENT.md)
+
+## Run on a Linux Docker host
+
+1. Enable USB debugging on the phone, connect it to the Linux host, and accept the ADB authorization prompt.
+2. From this directory, run `docker compose -f compose.yaml -f compose.linux-usb.yaml up --build -d`.
+3. Open `http://<linux-host-ip>:8080` from a browser on the same LAN and click an authorized phone.
+
+Docker must have access to `/dev/bus/usb`. See the [USB passthrough guide](docs/DEVELOPMENT.md#7-linux-docker-usb-passthrough) if no devices appear. Set `EASYPHONE_PASSWORD` in a `.env` file before exposing the page to other people on the LAN. When prompted by the browser, use username `easyphone` and that password.
+
+On Windows Docker Desktop, use the base `compose.yaml` without `compose.linux-usb.yaml`; it starts the web app but does not directly pass through Windows USB devices. For a full local test, connect an Android 11+ phone through Wireless debugging as described below.
+
+```dotenv
+EASYPHONE_PASSWORD=replace-with-a-long-random-password
+EASYPHONE_ICE_HOST_CANDIDATE=127.0.0.1
+```
+
+For this Windows Docker Desktop test, use `127.0.0.1` because the browser will open the page on the same computer. On a Linux NAS accessed from other LAN devices, set this to the NAS's LAN IP instead.
+
+### Windows Docker Desktop test with Android Wireless debugging
+
+1. Start the container with `docker compose up --build -d`.
+2. On the phone, enable **Developer options → Wireless debugging** and choose **Pair device with pairing code**. Keep the phone and PC on the same Wi-Fi network.
+3. In PowerShell, pair the container's ADB client using the pairing IP and port shown on the phone:
+
+   ```powershell
+   docker compose exec -it easyphone adb pair 192.168.1.50:37123
+   ```
+
+   Enter the pairing code displayed by Android when prompted.
+
+4. On the phone's Wireless debugging page, find its main **IP address & port** (this is a different port from the pairing port), then connect:
+
+   ```powershell
+   docker compose exec easyphone adb connect 192.168.1.50:39845
+   docker compose exec easyphone adb devices -l
+   ```
+
+   Confirm the phone is listed with state `device`.
+
+5. Open `http://localhost:8080`, enter username `easyphone` and the password from `.env`, then click the phone in the list. The UDP range `40000-40100` is published for WebRTC video.
+
+This exercises the Docker image, device discovery, browser page, and live video. It uses ADB over Wi-Fi because Docker Desktop does not directly pass Windows USB devices into Linux containers. Disconnect Wireless debugging when finished if you do not want ADB available over the network.
+
+Android capture runs in an independently written helper process started over ADB. It mirrors the display to a hardware H.264 encoder and streams the encoded bytes into EasyPhone's Go/WebRTC pipeline. The helper is temporary on the phone; no APK is installed. The capture design and currently verified device are documented in the development guide.
+
+After selecting a phone, the viewer exposes per-device resolution, H.264 bitrate, and frame-rate controls. The defaults match scrcpy 5.0.1's quality-oriented behavior: original display size, 8 Mbps video, and no explicit FPS cap (the encoder is configured with a nominal 60 FPS rate). Settings are stored by ADB serial in `/var/lib/easyphone/settings.json` inside the `easyphone-data` Docker volume. They are shared by every LAN browser and survive container recreation; no browser storage is used.
+
+The video surface is also the phone input surface. Mouse, touch, pen, and multi-touch Pointer Events provide clicks, long presses, swipes, and drags; the wheel sends Android scroll events. Right-click is Back and middle-click is Home. When the video surface has keyboard focus, ordinary keys and Ctrl/Cmd+C, X, and V are forwarded to Android. The toolbar provides Back, Home, Recents, volume, power, rotation, notification/quick-settings panels, screen wake/sleep, text and clipboard transfer, hard-keyboard settings, and launching an app by package name. Control travels over an ordered WebRTC DataChannel and is injected by the temporary Android helper; it is not stored in the browser.
+
+## Build for another CPU architecture
+
+`docker compose up --build` builds for the current host. To publish one tag that works on both supported Linux architectures, configure Buildx and a container registry, then build with:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 --tag ghcr.io/<owner>/easyphone:<tag> --push .
+```
+
+Pushing a `v*` Git tag also triggers the included GitHub Actions workflow, which publishes `linux/amd64` and `linux/arm64` variants to GHCR. USB passthrough still requires a supported Linux Docker host; an ARM image does not provide USB access by itself.
+

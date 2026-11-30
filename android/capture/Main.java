@@ -1,0 +1,477 @@
+package com.easyphone.capture;
+
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
+
+/**
+ * Small shell-launched Android capture process. It mirrors the default display
+ * onto a MediaCodec input surface and writes the encoded Annex-B stream to stdout.
+ */
+public final class Main {
+    private static final String TAG = "EasyPhoneCapture";
+    private static final String MIME_AVC = "video/avc";
+    private static final int COLOR_FORMAT_SURFACE = 0x7f000789;
+    private static final int INFO_TRY_AGAIN_LATER = -1;
+    private static final int INFO_OUTPUT_FORMAT_CHANGED = -2;
+    private static final int INFO_OUTPUT_BUFFERS_CHANGED = -3;
+    private static final int FLAG_CODEC_CONFIG = 2;
+    private static Object shellContext;
+
+    private Main() {
+    }
+
+    public static void main(String[] args) {
+        try {
+            if (args.length == 1 && "--inspect-platform".equals(args[0])) {
+                inspectPlatform();
+                return;
+            }
+            if (args.length != 7) {
+                throw new IllegalArgumentException("expected source width, source height, layer stack, output width, output height, bitrate, max fps");
+            }
+            int sourceWidth = positive(args[0], "source width");
+            int sourceHeight = positive(args[1], "source height");
+            int layerStack = Integer.parseInt(args[2]);
+            int outputWidth = positive(args[3], "output width");
+            int outputHeight = positive(args[4], "output height");
+            int bitrate = positive(args[5], "bitrate");
+            int maxFps = nonNegative(args[6], "max fps");
+            Class.forName("android.os.Looper").getMethod("prepare").invoke(null);
+            capture(sourceWidth, sourceHeight, layerStack, outputWidth, outputHeight, bitrate, maxFps);
+        } catch (Throwable error) {
+            System.err.println(TAG + ": capture failed: " + error);
+            error.printStackTrace(System.err);
+            System.err.flush();
+            System.exit(1);
+        }
+    }
+
+    private static void inspectPlatform() throws Exception {
+        Class<?> surfaceControl = Class.forName("android.view.SurfaceControl");
+        for (Method method : surfaceControl.getDeclaredMethods()) {
+            String name = method.getName();
+            if ("createDisplay".equals(name) || "setDisplaySurface".equals(name)
+                    || "setDisplayProjection".equals(name) || "setDisplayLayerStack".equals(name)
+                    || "destroyDisplay".equals(name) || "openTransaction".equals(name)
+                    || "closeTransaction".equals(name)) {
+                StringBuilder signature = new StringBuilder(Modifier.toString(method.getModifiers()));
+                signature.append(' ').append(method.getReturnType().getName()).append(' ')
+                        .append(name).append('(');
+                Class<?>[] parameters = method.getParameterTypes();
+                for (int i = 0; i < parameters.length; i++) {
+                    if (i > 0) {
+                        signature.append(", ");
+                    }
+                    signature.append(parameters[i].getName());
+                }
+                System.err.println(signature.append(')'));
+            }
+        }
+        Class<?> displayManagerGlobal = Class.forName("android.hardware.display.DisplayManagerGlobal");
+        for (Method method : displayManagerGlobal.getDeclaredMethods()) {
+            if ("createVirtualDisplay".equals(method.getName())) {
+                StringBuilder signature = new StringBuilder(Modifier.toString(method.getModifiers()));
+                signature.append(' ').append(method.getReturnType().getName()).append(' ')
+                        .append(method.getName()).append('(');
+                Class<?>[] parameters = method.getParameterTypes();
+                for (int i = 0; i < parameters.length; i++) {
+                    if (i > 0) {
+                        signature.append(", ");
+                    }
+                    signature.append(parameters[i].getName());
+                }
+                System.err.println(signature.append(')'));
+            }
+        }
+    }
+
+    private static int positive(String value, String name) {
+        int parsed = Integer.parseInt(value);
+        if (parsed <= 0) {
+            throw new IllegalArgumentException(name + " must be positive");
+        }
+        return parsed;
+    }
+
+    private static int nonNegative(String value, String name) {
+        int parsed = Integer.parseInt(value);
+        if (parsed < 0) {
+            throw new IllegalArgumentException(name + " must not be negative");
+        }
+        return parsed;
+    }
+
+    private static void capture(int sourceWidth, int sourceHeight, int layerStack,
+            int outputWidth, int outputHeight, int bitrate, int maxFps) throws Exception {
+        Object codec = null;
+        Object inputSurface = null;
+        Object displayToken = null;
+        Object virtualDisplay = null;
+        boolean codecStarted = false;
+        FileOutputStream videoOutput = new FileOutputStream(FileDescriptor.out);
+        try {
+            Object context = getShellContext();
+            new Control(context, sourceWidth, sourceHeight, videoOutput).start(Thread.currentThread());
+            Class<?> codecClass = Class.forName("android.media.MediaCodec");
+            Class<?> formatClass = Class.forName("android.media.MediaFormat");
+            Class<?> surfaceClass = Class.forName("android.view.Surface");
+            Class<?> binderClass = Class.forName("android.os.IBinder");
+            Class<?> rectClass = Class.forName("android.graphics.Rect");
+
+            codec = codecClass.getMethod("createEncoderByType", String.class).invoke(null, MIME_AVC);
+            Object format = formatClass.getMethod("createVideoFormat", String.class, int.class, int.class)
+                    .invoke(null, MIME_AVC, outputWidth, outputHeight);
+            Method setInteger = formatClass.getMethod("setInteger", String.class, int.class);
+            setInteger.invoke(format, "color-format", COLOR_FORMAT_SURFACE);
+            setInteger.invoke(format, "bitrate", bitrate);
+            // MediaCodec requires a nominal rate. Like scrcpy, use 60 and apply a
+            // separate encoder hint only when the user requests an FPS limit.
+            setInteger.invoke(format, "frame-rate", 60);
+            setInteger.invoke(format, "i-frame-interval", 1);
+            // EasyPhone transports AVC through WebRTC. Pin the encoder to the
+            // broadly supported Baseline profile advertised in the SDP instead
+            // of allowing OEM codecs to silently choose High profile.
+            setIntegerIfAvailable(formatClass, format, "profile", 1);
+            setIntegerIfAvailable(formatClass, format, "color-range", 2);
+            setLongIfAvailable(formatClass, format, "repeat-previous-frame-after", 100000L);
+            if (sdkInt() >= 23) {
+                setIntegerIfAvailable(formatClass, format, "priority", 0);
+            }
+            if (sdkInt() >= 26) {
+                setIntegerIfAvailable(formatClass, format, "latency", 1);
+            }
+            if (maxFps > 0) {
+                setFloatIfAvailable(formatClass, format, "max-fps-to-encoder", (float) maxFps);
+            }
+            setIntegerIfAvailable(formatClass, format, "prepend-sps-pps-to-idr-frames", 1);
+            setIntegerIfAvailable(formatClass, format, "max-bframes", 0);
+
+            int encodeFlag = codecClass.getField("CONFIGURE_FLAG_ENCODE").getInt(null);
+            codecClass.getMethod("configure", formatClass, Class.forName("android.view.Surface"),
+                    Class.forName("android.media.MediaCrypto"), int.class)
+                    .invoke(codec, format, null, null, encodeFlag);
+            inputSurface = codecClass.getMethod("createInputSurface").invoke(codec);
+
+            Class<?> surfaceControl = Class.forName("android.view.SurfaceControl");
+            try {
+                virtualDisplay = createMirroringDisplay(outputWidth, outputHeight, inputSurface);
+                if (virtualDisplay == null) {
+                    throw new IllegalStateException("Android returned no virtual display");
+                }
+                System.err.println(TAG + ": using auto-mirroring virtual display API");
+            } catch (Throwable displayManagerError) {
+                try {
+                    displayToken = surfaceControl.getMethod("createDisplay", String.class, boolean.class)
+                            .invoke(null, "EasyPhone", false);
+                    Object sourceRect = rectClass.getConstructor(int.class, int.class, int.class, int.class)
+                            .newInstance(0, 0, sourceWidth, sourceHeight);
+                    Object outputRect = rectClass.getConstructor(int.class, int.class, int.class, int.class)
+                            .newInstance(0, 0, outputWidth, outputHeight);
+
+                    surfaceControl.getMethod("openTransaction").invoke(null);
+                    try {
+                        surfaceControl.getMethod("setDisplaySurface", binderClass, surfaceClass)
+                                .invoke(null, displayToken, inputSurface);
+                        surfaceControl.getMethod("setDisplayProjection", binderClass, int.class, rectClass, rectClass)
+                                .invoke(null, displayToken, 0, sourceRect, outputRect);
+                        surfaceControl.getMethod("setDisplayLayerStack", binderClass, int.class)
+                                .invoke(null, displayToken, layerStack);
+                    } finally {
+                        surfaceControl.getMethod("closeTransaction").invoke(null);
+                    }
+                    System.err.println(TAG + ": using SurfaceControl display API");
+                } catch (Throwable surfaceControlError) {
+                    surfaceControlError.addSuppressed(displayManagerError);
+                    throw new IllegalStateException("neither virtual display nor SurfaceControl capture is available", surfaceControlError);
+                }
+            }
+
+            codecClass.getMethod("start").invoke(codec);
+            codecStarted = true;
+            System.err.println(TAG + ": capture started " + sourceWidth + "x" + sourceHeight
+                    + " -> " + outputWidth + "x" + outputHeight + " @ " + bitrate
+                    + " bps, maxFps=" + maxFps);
+            System.err.flush();
+            drain(codecClass, codec, videoOutput);
+        } finally {
+            if (virtualDisplay != null) {
+                try {
+                    virtualDisplay.getClass().getMethod("release").invoke(virtualDisplay);
+                } catch (Throwable error) {
+                    System.err.println(TAG + ": virtual display cleanup failed: " + error);
+                }
+            } else if (displayToken != null) {
+                try {
+                    Class.forName("android.view.SurfaceControl")
+                            .getMethod("destroyDisplay", Class.forName("android.os.IBinder"))
+                            .invoke(null, displayToken);
+                } catch (Throwable error) {
+                    System.err.println(TAG + ": display cleanup failed: " + error);
+                }
+            }
+            if (inputSurface != null) {
+                try {
+                    inputSurface.getClass().getMethod("release").invoke(inputSurface);
+                } catch (Throwable ignored) {
+                    // The codec release below also releases its input surface.
+                }
+            }
+            if (codec != null) {
+                if (codecStarted) {
+                    try {
+                        codec.getClass().getMethod("stop").invoke(codec);
+                    } catch (Throwable ignored) {
+                        // A stopped or failed codec needs release only.
+                    }
+                }
+                try {
+                    codec.getClass().getMethod("release").invoke(codec);
+                } catch (Throwable error) {
+                    System.err.println(TAG + ": codec cleanup failed: " + error);
+                }
+            }
+            videoOutput.flush();
+        }
+    }
+
+    private static Object createMirroringDisplay(int width, int height, Object surface) throws Exception {
+        Object context = getShellContext();
+        Class<?> surfaceClass = Class.forName("android.view.Surface");
+        try {
+            Class<?> globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal");
+            Object global = globalClass.getDeclaredMethod("getInstance").invoke(null);
+            Class<?> displayManagerClass = Class.forName("android.hardware.display.DisplayManager");
+            Method mirror = displayManagerClass.getMethod("createVirtualDisplay", String.class,
+                    int.class, int.class, int.class, surfaceClass);
+            Object virtualDisplay = mirror.invoke(global, "EasyPhone", width, height, 0, surface);
+            System.err.println(TAG + ": using DisplayManager mirror-display API");
+            return virtualDisplay;
+        } catch (NoSuchMethodException unavailable) {
+            System.err.println(TAG + ": legacy mirror-display overload unavailable; using config-based API");
+        }
+
+        Class<?> contextClass = Class.forName("android.content.Context");
+        System.err.println(TAG + ": virtual display caller package="
+                + contextClass.getMethod("getPackageName").invoke(context)
+                + ", opPackage=" + contextClass.getMethod("getOpPackageName").invoke(context));
+
+        Class<?> displayManagerClass = Class.forName("android.hardware.display.DisplayManager");
+        java.lang.reflect.Constructor<?> constructor = displayManagerClass.getDeclaredConstructor(contextClass);
+        constructor.setAccessible(true);
+        Object displayManager = constructor.newInstance(context);
+        Method create = displayManagerClass.getMethod("createVirtualDisplay", String.class,
+                int.class, int.class, int.class, surfaceClass, int.class);
+        int autoMirror = displayManagerClass.getField("VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR").getInt(null);
+        // AUTO_MIRROR captures the default display. The ordinary zero-flag virtual display
+        // owns a new empty layer stack and produces a blank stream.
+        return create.invoke(displayManager, "EasyPhone", width, height, 160, surface, autoMirror);
+    }
+
+    static void normalizeShellAttribution(Object context) {
+        try {
+            Class<?> attributionClass = Class.forName("android.content.AttributionSource");
+            Class<?> builderClass = Class.forName("android.content.AttributionSource$Builder");
+            int shellUid = Class.forName("android.os.Process").getField("SHELL_UID").getInt(null);
+            Object builder = builderClass.getConstructor(int.class).newInstance(shellUid);
+            builderClass.getMethod("setPackageName", String.class).invoke(builder, "com.android.shell");
+            Object attribution = builderClass.getMethod("build").invoke(builder);
+            Class<?> current = context.getClass();
+            while (current != null) {
+                try {
+                    Field field = current.getDeclaredField("mAttributionSource");
+                    field.setAccessible(true);
+                    field.set(context, attribution);
+                    return;
+                } catch (NoSuchFieldException ignored) {
+                    current = current.getSuperclass();
+                }
+            }
+            System.err.println(TAG + ": context has no attribution source field");
+        } catch (Throwable error) {
+            System.err.println(TAG + ": could not normalize shell attribution: " + error);
+        }
+    }
+
+    private static Object prepareShellRuntime() throws Exception {
+        Class<?> activityThreadClass = Class.forName("android.app.ActivityThread");
+        java.lang.reflect.Constructor<?> activityThreadConstructor = activityThreadClass.getDeclaredConstructor();
+        activityThreadConstructor.setAccessible(true);
+        Object activityThread = activityThreadConstructor.newInstance();
+
+        Field currentThread = activityThreadClass.getDeclaredField("sCurrentActivityThread");
+        currentThread.setAccessible(true);
+        currentThread.set(null, activityThread);
+        Field systemThread = activityThreadClass.getDeclaredField("mSystemThread");
+        systemThread.setAccessible(true);
+        systemThread.setBoolean(activityThread, true);
+
+        try {
+            Class<?> internalClass = Class.forName("android.app.ActivityThreadInternal");
+            Class<?> controllerClass = Class.forName("android.app.ConfigurationController");
+            java.lang.reflect.Constructor<?> constructor = controllerClass.getDeclaredConstructor(internalClass);
+            constructor.setAccessible(true);
+            Object controller = constructor.newInstance(activityThread);
+            Field field = activityThreadClass.getDeclaredField("mConfigurationController");
+            field.setAccessible(true);
+            field.set(activityThread, controller);
+        } catch (Throwable ignored) {
+            // Older Android versions do not have ConfigurationController.
+        }
+
+        try {
+            Class<?> bindingClass = Class.forName("android.app.ActivityThread$AppBindData");
+            java.lang.reflect.Constructor<?> constructor = bindingClass.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Object binding = constructor.newInstance();
+            Object appInfo = Class.forName("android.content.pm.ApplicationInfo").getConstructor().newInstance();
+            Field packageName = appInfo.getClass().getField("packageName");
+            packageName.set(appInfo, "com.android.shell");
+            Field appInfoField = bindingClass.getDeclaredField("appInfo");
+            appInfoField.setAccessible(true);
+            appInfoField.set(binding, appInfo);
+            Field boundApplication = activityThreadClass.getDeclaredField("mBoundApplication");
+            boundApplication.setAccessible(true);
+            boundApplication.set(activityThread, binding);
+        } catch (Throwable error) {
+            System.err.println(TAG + ": could not set shell application identity: " + error);
+        }
+
+        return activityThread;
+    }
+
+    private static synchronized Object getShellContext() throws Exception {
+        if (shellContext != null) {
+            return shellContext;
+        }
+        Object activityThread = prepareShellRuntime();
+        Class<?> contextClass = Class.forName("android.content.Context");
+        Object context = Class.forName("android.app.ActivityThread").getMethod("getSystemContext")
+                .invoke(activityThread);
+        try {
+            context = contextClass.getMethod("createPackageContext", String.class, int.class)
+                    .invoke(context, "com.android.shell", 0);
+        } catch (Throwable ignored) {
+            // The system context still runs with shell UID; some OEMs block package-context lookup.
+        }
+        normalizeShellAttribution(context);
+        shellContext = context;
+        return shellContext;
+    }
+
+    private static void setIntegerIfAvailable(Class<?> formatClass, Object format, String key, int value) {
+        try {
+            formatClass.getMethod("setInteger", String.class, int.class).invoke(format, key, value);
+        } catch (Throwable ignored) {
+            // Optional encoder hints vary by Android release and codec.
+        }
+    }
+
+    private static void setLongIfAvailable(Class<?> formatClass, Object format, String key, long value) {
+        try {
+            formatClass.getMethod("setLong", String.class, long.class).invoke(format, key, value);
+        } catch (Throwable ignored) {
+            // Optional encoder hints vary by Android release and codec.
+        }
+    }
+
+    private static void setFloatIfAvailable(Class<?> formatClass, Object format, String key, float value) {
+        try {
+            formatClass.getMethod("setFloat", String.class, float.class).invoke(format, key, value);
+        } catch (Throwable ignored) {
+            // Optional encoder hints vary by Android release and codec.
+        }
+    }
+
+    private static int sdkInt() {
+        try {
+            return Class.forName("android.os.Build$VERSION").getField("SDK_INT").getInt(null);
+        } catch (Throwable ignored) {
+            return 21;
+        }
+    }
+
+    private static void drain(Class<?> codecClass, Object codec, FileOutputStream output) throws Exception {
+        Class<?> bufferInfoClass = Class.forName("android.media.MediaCodec$BufferInfo");
+        Object bufferInfo = bufferInfoClass.getConstructor().newInstance();
+        Method dequeue = codecClass.getMethod("dequeueOutputBuffer", bufferInfoClass, long.class);
+        Method getOutputBuffer = codecClass.getMethod("getOutputBuffer", int.class);
+        Method releaseOutputBuffer = codecClass.getMethod("releaseOutputBuffer", int.class, boolean.class);
+        Field offsetField = bufferInfoClass.getField("offset");
+        Field sizeField = bufferInfoClass.getField("size");
+        Field flagsField = bufferInfoClass.getField("flags");
+        Field ptsField = bufferInfoClass.getField("presentationTimeUs");
+        boolean firstVideoBufferLogged = false;
+        int encodedFrameCount = 0;
+
+        while (!Thread.currentThread().isInterrupted()) {
+            int index = (Integer) dequeue.invoke(codec, bufferInfo, 100000L);
+            if (index == INFO_TRY_AGAIN_LATER || index == INFO_OUTPUT_BUFFERS_CHANGED) {
+                continue;
+            }
+            if (index == INFO_OUTPUT_FORMAT_CHANGED) {
+                Object format = codecClass.getMethod("getOutputFormat").invoke(codec);
+                System.err.println(TAG + ": encoder output format: " + format);
+                System.err.flush();
+                continue;
+            }
+            if (index < 0) {
+                continue;
+            }
+
+            try {
+                int size = sizeField.getInt(bufferInfo);
+                int offset = offsetField.getInt(bufferInfo);
+                int flags = flagsField.getInt(bufferInfo);
+                ByteBuffer buffer = (ByteBuffer) getOutputBuffer.invoke(codec, index);
+                if (buffer != null && size > 0 && (flags & FLAG_CODEC_CONFIG) == 0) {
+                    if (!firstVideoBufferLogged) {
+                        byte[] prefix = new byte[Math.min(size, 24)];
+                        buffer.position(offset);
+                        buffer.get(prefix);
+                        System.err.println(TAG + ": encoder emitted first video buffer, bytes=" + size
+                                + ", flags=" + flags + ", prefix=" + hexPrefix(prefix));
+                        System.err.flush();
+                        firstVideoBufferLogged = true;
+                    }
+                    buffer.position(offset);
+                    buffer.limit(offset + size);
+                    byte[] bytes = new byte[size];
+                    buffer.get(bytes);
+                    ByteBuffer packetHeader = ByteBuffer.allocate(16);
+                    packetHeader.putInt(size);
+                    long presentationTimeUs = ptsField.getLong(bufferInfo);
+                    packetHeader.putLong(presentationTimeUs);
+                    packetHeader.putInt(flags);
+                    synchronized (output) {
+                        output.write(packetHeader.array());
+                        output.write(bytes);
+                        output.flush();
+                    }
+                    if (encodedFrameCount++ < 3) {
+                        System.err.println(TAG + ": wrote frame record size=" + size + ", ptsUs="
+                                + presentationTimeUs + ", flags=" + flags);
+                        System.err.flush();
+                    }
+                }
+            } finally {
+                releaseOutputBuffer.invoke(codec, index, false);
+            }
+        }
+    }
+
+    private static String hexPrefix(byte[] bytes) {
+        StringBuilder value = new StringBuilder();
+        for (int i = 0; i < bytes.length; i++) {
+            if (i > 0) {
+                value.append(' ');
+            }
+            value.append(String.format("%02x", bytes[i] & 0xff));
+        }
+        return value.toString();
+    }
+
+}
