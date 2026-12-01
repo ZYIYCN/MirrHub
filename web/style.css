@@ -69,6 +69,20 @@
 .device-status-row{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-x:auto;padding:8px 2px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);color:#8291a6;font:9px "DM Mono",monospace;white-space:nowrap}.device-status-row span{display:flex;gap:5px}.device-status-row b{color:#d7e3f4;font-weight:500}.control-toolbar{justify-content:flex-start;overflow-x:auto;scrollbar-width:thin}.control-toolbar>.control-group{flex:none}.quality-controls{align-items:end;padding-right:9px;border-right:1px solid var(--line)}.quality-controls label{display:grid;grid-template-columns:auto;gap:3px;color:#7e8ca1;font:8px "DM Mono",monospace}.quality-controls select,.quality-controls input{height:24px;min-width:54px;border:1px solid #29394e;border-radius:4px;background:#101925;color:#d6deea;font:9px "DM Mono",monospace;padding:0 5px}.quality-controls input{width:58px}.quality-controls small{display:none}.device-dock .dock-settings{display:none}.feature-dialog{width:min(560px,calc(100% - 24px));max-height:min(86vh,760px);overflow:auto;padding:26px;border:1px solid #415777;border-radius:13px;background:linear-gradient(145deg,#172337,#0d141e);color:#eaf0f8;box-shadow:0 28px 100px #000b}.feature-dialog::backdrop{background:#02050bc9;backdrop-filter:blur(8px)}.feature-dialog h2{margin:6px 0 18px;font:700 20px Manrope,sans-serif}.feature-dialog form{position:relative}.feature-dialog .dialog-close{position:absolute;right:0;top:-13px;border:0;background:none;color:#8c9db4;font-size:24px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}.form-grid label{display:grid;gap:5px;color:#aab8ca;font:9px "DM Mono",monospace}.form-grid .wide{grid-column:1/-1}.form-grid input,.form-grid select{height:34px;min-width:0;padding:0 9px;border:1px solid #34465e;border-radius:5px;background:#0b121d;color:#e5edf8;font-size:11px}.notify-options{display:flex;gap:18px;margin:14px 0;color:#aab8ca;font-size:10px}.dialog-note{color:#91a0b5;font-size:10px;line-height:1.5}.dialog-error{min-height:24px;padding-top:6px;color:#ed9797;font-size:10px}.file-dialog{width:min(700px,calc(100% - 24px))}.file-breadcrumb{padding:8px 0;color:#8ba1c0;font-size:10px}.file-breadcrumb button{border:0;background:none;color:#a9c8f5;font-size:10px}.file-list{max-height:55vh;overflow:auto;border:1px solid #29394e;border-radius:7px}.file-entry{min-height:38px;padding:7px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #ffffff0b;color:#dbe5f3;font-size:10px}.file-entry:last-child{border-bottom:0}.file-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.directory-entry{border:0;background:none;color:#dce9fb;text-align:left;cursor:pointer}.file-entry small{color:#8190a5;font:9px "DM Mono",monospace}.download-file{color:#a9c8f5;text-decoration:none}.drop-zone{min-height:96px;padding:20px;display:grid;place-content:center;border:1px dashed #506d96;border-radius:8px;background:#0b1420;color:#a9b9cf;text-align:center;font-size:11px}.drop-zone button{display:inline;border:0;background:none;color:#a9c8f5;text-decoration:underline}.drop-zone.drag-over{border-color:#9bc1ff;background:#15253a}.selection-list{min-height:34px;margin-top:10px;color:#bdcadd;font-size:10px;line-height:1.7;overflow-wrap:anywhere}@media(max-width:640px){.device-status-row{justify-content:flex-start}.feature-dialog{padding:22px 17px}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.notify-options{gap:10px;flex-wrap:wrap}.control-toolbar{max-height:74px}}
 .add-device-button{height:34px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #344b6c;border-radius:7px;background:#111c2a;color:#b9cbe3;font-size:10px;white-space:nowrap;transition:.2s}.add-device-button span{font-size:15px;line-height:0}.add-device-button:hover{border-color:#789bc9;color:#e5efff;transform:translateY(-1px)}.add-device-dialog .form-grid{margin-bottom:10px}.add-device-dialog .dialog-note{margin-bottom:4px}
 @media(max-width:640px){.dock-state{gap:7px}.add-device-button{height:31px;padding:0 8px;font-size:9px}.device-dock.empty-dock .dock-state{gap:6px}.device-dock.empty-dock .stream-badge{display:none}}
+.device-fullscreen-dialog{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;overflow:hidden;border:0;background:#05080e;color:#eaf0f8}
+.device-fullscreen-dialog[open]{display:flex;flex-direction:column}
+.device-fullscreen-dialog::backdrop{background:#05080e}
+.device-fullscreen-header{height:64px;min-height:64px;padding:env(safe-area-inset-top,0px) clamp(14px,3vw,42px) 0;display:flex;align-items:center;gap:16px;border-bottom:1px solid #ffffff18;background:#0b111bf2;color:#aab9cc;font-size:12px}
+.device-fullscreen-title{min-width:0;display:grid;gap:3px;flex:1}
+.device-fullscreen-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#eef4fc;font-size:14px}
+.device-fullscreen-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7788a0;font:10px "DM Mono",monospace}
+#fullscreen-device-state{font-size:10px;color:#8ea2bd}
+#fullscreen-close-button{width:38px;height:38px;flex:none;border:1px solid #35465d;border-radius:8px;background:#111c2a;color:#e3ecf8;font-size:25px;line-height:1}
+#fullscreen-close-button:hover{border-color:#8aaee5;background:#192a40}
+.fullscreen-preview-host{position:relative;flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#05080e}
+.fullscreen-preview.card-preview{width:min(calc(100vw - 32px),calc((100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))*var(--fullscreen-aspect,0.45)))!important;height:auto!important;max-height:calc(100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;aspect-ratio:var(--fullscreen-aspect,0.45)!important;min-height:0!important;flex:none!important;margin:0!important;border:1px solid #34445d!important;border-radius:9px!important;background:#05080e}
+.fullscreen-preview .session-viewer{border-radius:0}
+@media(max-width:640px){.device-fullscreen-header{height:58px;min-height:58px;gap:9px;padding-right:12px;padding-left:12px}#fullscreen-device-state{font-size:9px}}
 .connect-card-action{border:1px solid #8bb5f7;background:linear-gradient(145deg,#dce9fc,#9fbbe5);color:#102038}.connect-card-action:disabled{opacity:.62;cursor:wait;transform:translateY(-32px)}
 .permission-path{margin:12px 0;padding:12px;border:1px solid #3d5577;border-radius:7px;background:#0b1420;color:#d8e6fa;font-size:12px;line-height:1.7;font-weight:600}
 :root,body{background:#000}
@@ -206,15 +220,33 @@ input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
   display:flex;
   align-items:center;
   flex-wrap:wrap;
+  justify-content:center;
   gap:4px;
   overflow:visible;
 }
 .control-row>.control-group{display:contents}
-.control-row .control-status{flex:none;max-width:180px;margin-left:auto;padding:0 6px}
+.control-row .control-status{flex:none;max-width:180px;margin-left:0;padding:0 6px}
 
 .device-settings-dialog{width:min(590px,calc(100% - 24px))}
+.device-settings-dialog{width:min(760px,calc(100% - 24px));max-height:min(90vh,900px)}
 .device-settings-content{position:relative}
 .device-settings-sections{display:grid;grid-template-columns:1.55fr 1fr;gap:12px}
+.email-settings-section{grid-column:1/-1}
+.email-recipient-section{grid-column:1/-1}
+.email-recipient-heading{display:grid;gap:5px;margin-bottom:12px}
+.email-recipient-heading strong{color:#e5edf8;font-size:11px}
+.email-recipient-heading span{color:#8392a8;font-size:9px}
+.email-recipient-field{display:grid;gap:6px;color:#9eacc0;font:9px "DM Mono",monospace}
+.email-recipient-field input{width:100%;height:34px;padding:0 9px;border-radius:7px;color:#f0f5fc;background:rgba(5,11,20,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.11),inset 0 -8px 20px rgba(0,0,0,.13),0 6px 16px rgba(0,0,0,.12)}
+.device-notify-options{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:13px}
+.device-notify-options label{display:flex;align-items:center;gap:6px;color:#aab8cb;font-size:10px}
+.device-notify-options input{accent-color:#79a7f5}
+.email-settings-form{margin:0}
+.email-settings-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.email-settings-fields label{min-width:0;display:grid;gap:6px;color:#9eacc0;font:9px "DM Mono",monospace}
+.email-settings-fields input,.email-settings-fields select{width:100%;height:34px;min-width:0;padding:0 9px;border-radius:7px;color:#f0f5fc;background:rgba(5,11,20,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.11),inset 0 -8px 20px rgba(0,0,0,.13),0 6px 16px rgba(0,0,0,.12)}
+.email-settings-fields .wide{grid-column:1/-1}
+.email-settings-section .notify-options{margin:12px 0}
 .settings-section{min-width:0;padding:14px;border-radius:14px;background:rgba(255,255,255,.045);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
 .settings-section h3{margin:0 0 13px;color:#dfe9f8;font:600 12px Manrope,sans-serif}
 .settings-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
@@ -227,6 +259,10 @@ input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
 .settings-actions .settings-status,.settings-actions .concurrency-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 @media(max-width:640px){
+  .device-settings-sections{grid-template-columns:1fr}
+  .email-settings-section{grid-column:auto}
+  .email-settings-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .email-settings-fields .wide{grid-column:1/-1}
   .dock-heading{align-items:flex-start;gap:8px}
   .dock-state{max-width:72%;overflow-x:auto;padding-bottom:4px}
   .control-toolbar{max-height:none;overflow:visible}
@@ -312,6 +348,10 @@ dialog .dialog-close{
   font-size:20px;
   line-height:1;
 }
+.install-status{min-height:44px;line-height:1.55}
+.install-status.guidance{margin:12px 0;padding:11px 13px;border-radius:12px;color:#c9dcf7;background:rgba(105,166,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+.install-status.success{color:#70c99c}
+.install-status.error{color:#ed9797}
 
 @media(prefers-reduced-transparency:reduce){
   dialog.pair-dialog,

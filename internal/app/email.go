@@ -26,10 +26,10 @@ type EmailSettings struct {
 	Password      string `json:"password,omitempty"`
 	PasswordSet   bool   `json:"passwordSet"`
 	From          string `json:"from"`
-	To            string `json:"to"`
-	NotifyCall    bool   `json:"notifyCall"`
-	NotifySMS     bool   `json:"notifySMS"`
-	NotifyOffline bool   `json:"notifyOffline"`
+	To            string `json:"-"`
+	NotifyCall    bool   `json:"-"`
+	NotifySMS     bool   `json:"-"`
+	NotifyOffline bool   `json:"-"`
 }
 
 type emailDisk struct {
@@ -90,7 +90,7 @@ func (s *EmailStore) Put(next EmailSettings) error {
 	next.Host = strings.TrimSpace(next.Host)
 	next.Username = strings.TrimSpace(next.Username)
 	next.From = strings.TrimSpace(next.From)
-	next.To = strings.TrimSpace(next.To)
+	next.To = ""
 	if err := validateEmailSettings(next); err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func (s *EmailStore) persistLocked() error {
 }
 
 func validateEmailSettings(cfg EmailSettings) error {
-	if cfg.Host == "" && cfg.To == "" && cfg.From == "" {
+	if cfg.Host == "" && cfg.From == "" {
 		return nil
 	}
 	if cfg.Host == "" || cfg.Port < 1 || cfg.Port > 65535 {
@@ -137,11 +137,6 @@ func validateEmailSettings(cfg EmailSettings) error {
 	}
 	if _, err := mail.ParseAddress(cfg.From); err != nil {
 		return errors.New("invalid sender email address")
-	}
-	for _, recipient := range strings.Split(cfg.To, ",") {
-		if _, err := mail.ParseAddress(strings.TrimSpace(recipient)); err != nil {
-			return errors.New("invalid recipient email address")
-		}
 	}
 	if cfg.Username != "" && cfg.Password == "" {
 		return errors.New("SMTP password is required when username is set")

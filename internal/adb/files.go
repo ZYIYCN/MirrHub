@@ -352,7 +352,12 @@ func (c *Client) InstallAPK(ctx context.Context, serial string, src io.Reader, f
 	if err := local.Close(); err != nil {
 		return err
 	}
-	output, err := exec.CommandContext(ctx, c.path, "-s", serial, "install", "-r", name).CombinedOutput()
+	installCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	output, err := exec.CommandContext(installCtx, c.path, "-s", serial, "install", "-r", name).CombinedOutput()
+	if installCtx.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("安装等待超时；请在手机界面允许安装后重试")
+	}
 	if err != nil {
 		return fmt.Errorf("APK 安装失败: %s", strings.TrimSpace(string(output)))
 	}
@@ -365,7 +370,7 @@ func (c *Client) StartSystemIntent(ctx context.Context, serial, intent string) e
 	case "call":
 		args = []string{"am", "start", "-a", "android.intent.action.DIAL"}
 	case "sms":
-		args = []string{"am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.APP_MESSAGING"}
+		return c.startDefaultSMSApp(ctx, serial)
 	case "settings":
 		args = []string{"am", "start", "-a", "android.settings.SETTINGS"}
 	case "screen-on":
@@ -374,6 +379,40 @@ func (c *Client) StartSystemIntent(ctx context.Context, serial, intent string) e
 		return fmt.Errorf("unknown system app")
 	}
 	_, err := c.shell(ctx, serial, args...)
+	return err
+}
+
+func (c *Client) startDefaultSMSApp(ctx context.Context, serial string) error {
+	queries := [][]string{
+		{"cmd", "role", "get-role-holders", "android.app.role.SMS"},
+		{"settings", "get", "secure", "sms_default_application"},
+	}
+	var packageName string
+	for _, query := range queries {
+		output, err := c.shell(ctx, serial, query...)
+		if err != nil {
+			continue
+		}
+		for _, candidate := range strings.Fields(string(output)) {
+			if validAndroidPackage(candidate) {
+				packageName = candidate
+				break
+			}
+		}
+		if packageName != "" {
+			break
+		}
+	}
+	if packageName == "" {
+		return fmt.Errorf("could not determine default SMS application")
+	}
+
+	_, err := c.shell(ctx, serial,
+		"am", "start", "-S",
+		"-a", "android.intent.action.MAIN",
+		"-c", "android.intent.category.LAUNCHER",
+		"-p", packageName,
+	)
 	return err
 }
 

@@ -18,6 +18,10 @@ const pairDeviceHint = document.querySelector('#pair-device-hint');
 const addDeviceButton = document.querySelector('#add-device-button');
 const deviceSettingsButton = document.querySelector('#device-settings-button');
 const deviceSettingsDialog = document.querySelector('#device-settings-dialog');
+const fullscreenButton = document.querySelector('#fullscreen-button');
+const fullscreenDialog = document.querySelector('#device-fullscreen-dialog');
+const fullscreenPreviewHost = document.querySelector('#fullscreen-preview-host');
+let fullscreenCardState = null;
 const addDeviceDialog = document.querySelector('#add-device-dialog');
 const addDeviceForm = document.querySelector('#add-device-form');
 const addDeviceError = document.querySelector('#add-device-error');
@@ -39,7 +43,6 @@ const saveConcurrencyButton = document.querySelector('#save-concurrency-button')
 const concurrencyStatus = document.querySelector('#concurrency-status');
 const controlStatus = document.querySelector('#control-status');
 const systemCommand = document.querySelector('#system-command');
-const emailDialog = document.querySelector('#email-dialog');
 const emailForm = document.querySelector('#email-form');
 const fileDialog = document.querySelector('#file-dialog');
 const transferDialog = document.querySelector('#transfer-dialog');
@@ -49,6 +52,7 @@ const installPermissionDialog = document.querySelector('#install-permission-dial
 let fileDialogPath = '';
 let selectedTransferFiles = [];
 let selectedAPK = null;
+let installInProgress = false;
 let settingsLoadRequest = 0;
 const inputPermissionPrompted = new Set();
 const installPermissionPrompted = new Set();
@@ -95,6 +99,7 @@ let carouselAnimationFrame = 0;
 
 carouselRenderer.domElement.className = 'css3d-renderer';
 galleryRoot.appendChild(carouselRenderer.domElement);
+document.querySelector('#email-settings-host').append(emailForm);
 
 function initializeDockGlass() {
   if (dockGlass || !deviceDockGlass || deviceDock.classList.contains('hidden')) return;
@@ -461,6 +466,7 @@ async function refreshDevices() {
 }
 
 function renderDevices() {
+  if (fullscreenCardState) closeDeviceFullscreen();
   const previous = carouselObjects;
   carouselObjects = [];
   for (const object of previous) {
@@ -549,6 +555,48 @@ function renderDevices() {
     currentName.textContent = '未配对设备';
   }
   layoutCarousel();
+}
+
+function openDeviceFullscreen() {
+  const object = carouselObjects[centerIndex];
+  if (!object || fullscreenCardState || !fullscreenDialog || !fullscreenPreviewHost) return;
+  const preview = object.element.querySelector('.card-preview');
+  if (!preview) return;
+  const session = sessions.get(knownDevices[centerIndex]?.serial);
+  const aspectRatio = session?.videoAspectRatio || 1080 / 2400;
+  preview.style.setProperty('--fullscreen-aspect', String(aspectRatio));
+  const placeholder = document.createComment('device-card-preview');
+  const parent = preview.parentNode;
+  parent.insertBefore(placeholder, preview);
+  fullscreenCardState = {preview, placeholder, parent, device: knownDevices[centerIndex], index: centerIndex};
+  preview.classList.add('fullscreen-preview');
+  fullscreenPreviewHost.append(preview);
+  document.querySelector('#fullscreen-device-name').textContent = object.element.querySelector('.card-name')?.textContent || 'Android 设备';
+  document.querySelector('#fullscreen-device-address').textContent = object.element.querySelector('.card-address')?.textContent || '';
+  document.querySelector('#fullscreen-device-state').textContent = object.element.querySelector('.card-state')?.textContent || '';
+  fullscreenDialog.showModal();
+  if (typeof fullscreenDialog.requestFullscreen === 'function') {
+    fullscreenDialog.requestFullscreen().catch(() => {});
+  }
+}
+
+function restoreDeviceFullscreenPreview() {
+  if (!fullscreenCardState) return;
+  const {preview, placeholder, parent} = fullscreenCardState;
+  preview.classList.remove('fullscreen-preview');
+  preview.style.removeProperty('--fullscreen-aspect');
+  if (placeholder.parentNode) placeholder.replaceWith(preview);
+  else parent.append(preview);
+  fullscreenCardState = null;
+  requestAnimationFrame(layoutCarousel);
+}
+
+function closeDeviceFullscreen() {
+  restoreDeviceFullscreenPreview();
+  if (fullscreenDialog?.open) fullscreenDialog.close();
+  if (document.fullscreenElement === fullscreenDialog) {
+    document.exitFullscreen().catch(() => {});
+  }
 }
 
 function layoutCarousel() {
@@ -749,6 +797,10 @@ function selectedSerial() {
   return device && ['device', 'streaming'].includes(device.state) ? device.serial : '';
 }
 
+function centerDeviceSerial() {
+  return knownDevices[centerIndex]?.serial || '';
+}
+
 async function refreshTelemetry(serial = selectedSerial()) {
   if (!serial || knownDevices[centerIndex]?.serial !== serial) return;
   const request = ++telemetryRequest;
@@ -921,7 +973,7 @@ async function submitTransfer(event) {
   selectedTransferFiles.forEach(file => form.append('files', file, file.name));
   error.textContent = '正在传输…';
   try {
-    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/files/upload?path=Downloads%2FEasyPhoneShare`, {method:'POST',body:form});
+    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/files/upload?path=Download%2FEasyPhoneShare`, {method:'POST',body:form});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '文件传输失败');
     error.textContent = `已传输 ${payload.transferred.length} 个文件`;
@@ -932,24 +984,36 @@ async function submitInstall(event) {
   event.preventDefault();
   const serial = selectedSerial();
   const error = document.querySelector('#install-error');
+  const submit = document.querySelector('#install-submit');
+  if (installInProgress) return;
   if (!selectedAPK) { error.textContent = '请选择 APK 文件'; return; }
   if (!selectedAPK.name.toLowerCase().endsWith('.apk')) { error.textContent = '只支持 APK 文件'; return; }
   const form = new FormData(); form.append('file', selectedAPK, selectedAPK.name);
-  error.textContent = '正在校验并安装…';
+  installInProgress = true;
+  submit.disabled = true;
+  submit.textContent = '等待手机确认…';
+  error.className = 'dialog-error install-status guidance';
+  error.textContent = '正在传输 APK 并发起安装。请关闭此弹窗并查看手机画面；如出现安装确认，请点击“允许”或“继续安装”，无需停留在此处等待。';
   try {
     const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/install`, {method:'POST',body:form});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '安装失败');
+    error.className = 'dialog-error install-status success';
     error.textContent = `${payload.filename} 安装成功`;
   } catch (err) {
+    error.className = 'dialog-error install-status error';
     error.textContent = err.message;
     showInstallPermissionHelp(serial, err.message);
+  } finally {
+    installInProgress = false;
+    submit.disabled = false;
+    submit.textContent = '安装到选中手机';
   }
 }
 
 function emailFormData() {
   const form = new FormData(emailForm);
-  return Object.fromEntries(['host','port','tlsMode','username','password','from','to','notifyCall','notifySMS','notifyOffline'].map(key => [key, key.startsWith('notify') ? form.has(key) : key === 'port' ? Number(form.get(key)) : (form.get(key) || '')]));
+  return Object.fromEntries(['host','port','tlsMode','username','password','from'].map(key => [key, key === 'port' ? Number(form.get(key)) : (form.get(key) || '')]));
 }
 
 async function saveEmailSettings() {
@@ -964,12 +1028,73 @@ async function loadEmailSettings() {
   const response = await fetch('/api/notifications/email', {cache:'no-store'});
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.error || '读取邮件配置失败');
-  for (const key of ['host','port','tlsMode','username','from','to','notifyCall','notifySMS','notifyOffline']) {
+  for (const key of ['host','port','tlsMode','username','from']) {
     const input = emailForm.elements[key];
-    if (input.type === 'checkbox') input.checked = !!payload[key]; else input.value = payload[key] ?? '';
+    input.value = payload[key] ?? '';
   }
   emailForm.elements.password.value = '';
   emailForm.elements.password.placeholder = payload.passwordSet ? '已保存；留空则保留现有密码' : 'SMTP 密码';
+}
+
+async function loadEmailRecipient(serial) {
+  const input = document.querySelector('#setting-email-recipient');
+  const status = document.querySelector('#email-recipient-status');
+  const name = document.querySelector('#email-recipient-device-name');
+  const save = document.querySelector('#save-email-recipient-button');
+  if (!serial) {
+    input.value = '';
+    input.disabled = true;
+    save.disabled = true;
+    for (const key of ['Call','SMS','Offline','Online']) document.querySelector(`[name="deviceNotify${key}"]`).disabled = true;
+    name.textContent = '未选择设备';
+    status.textContent = '请先选择设备';
+    return;
+  }
+  input.disabled = false;
+  save.disabled = false;
+  for (const key of ['Call','SMS','Offline','Online']) document.querySelector(`[name="deviceNotify${key}"]`).disabled = false;
+  const device = knownDevices.find(item => item.serial === serial);
+  name.textContent = device?.model || device?.name || serial;
+  status.textContent = '读取中';
+  const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/email-recipient`, {cache:'no-store'});
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || '读取设备收件邮箱失败');
+  input.value = payload.to || '';
+  for (const [key, field] of Object.entries({Call:'notifyCall',SMS:'notifySMS',Offline:'notifyOffline',Online:'notifyOnline'})) {
+    document.querySelector(`[name="deviceNotify${key}"]`).checked = payload[field] !== false;
+  }
+  status.textContent = input.value ? '已读取该设备的收件邮箱' : '尚未设置收件邮箱';
+}
+
+async function saveEmailRecipient() {
+  const serial = centerDeviceSerial();
+  const status = document.querySelector('#email-recipient-status');
+  if (!serial) {
+    status.textContent = '请先选择设备';
+    return;
+  }
+  status.textContent = '正在保存…';
+  try {
+    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/email-recipient`, {
+      method:'PUT', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        to:document.querySelector('#setting-email-recipient').value,
+        notifyCall:document.querySelector('[name="deviceNotifyCall"]').checked,
+        notifySMS:document.querySelector('[name="deviceNotifySMS"]').checked,
+        notifyOffline:document.querySelector('[name="deviceNotifyOffline"]').checked,
+        notifyOnline:document.querySelector('[name="deviceNotifyOnline"]').checked
+      })
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '保存设备收件邮箱失败');
+    document.querySelector('#setting-email-recipient').value = payload.to || '';
+    for (const [key, field] of Object.entries({Call:'notifyCall',SMS:'notifySMS',Offline:'notifyOffline',Online:'notifyOnline'})) {
+      document.querySelector(`[name="deviceNotify${key}"]`).checked = payload[field] !== false;
+    }
+    status.textContent = payload.to ? '已保存到当前设备' : '已清除当前设备收件邮箱';
+  } catch (error) {
+    status.textContent = error.message;
+  }
 }
 
 async function scanDevices() {
@@ -1153,6 +1278,14 @@ deviceSettingsButton.addEventListener('click', async () => {
     setSettingsStatus('请先选择设备', true);
   }
   await loadConcurrencyLimit();
+  try {
+    await loadEmailSettings();
+    document.querySelector('#email-error').textContent = '';
+  } catch (error) {
+    document.querySelector('#email-error').textContent = error.message;
+  }
+  try { await loadEmailRecipient(centerDeviceSerial()); }
+  catch (error) { document.querySelector('#email-recipient-status').textContent = error.message; }
   deviceSettingsDialog.showModal();
 });
 addDeviceForm.addEventListener('submit', event => {
@@ -1218,10 +1351,6 @@ addDeviceConnectButton.addEventListener('click', async () => {
 window.addEventListener('resize', layoutCarousel);
 
 document.querySelectorAll('[data-intent]').forEach(button => button.addEventListener('click', () => openSystemIntent(button.dataset.intent)));
-document.querySelector('#email-open').addEventListener('click', async () => {
-  try { await loadEmailSettings(); emailDialog.showModal(); }
-  catch (error) { setControlStatus(error.message, 'error'); }
-});
 document.querySelector('#files-open').addEventListener('click', () => { openFeatureDialog(fileDialog); loadPhoneFiles(''); });
 document.querySelector('#transfer-open').addEventListener('click', () => {
   selectedTransferFiles = []; renderSelection('transfer-selection', selectedTransferFiles);
@@ -1229,8 +1358,12 @@ document.querySelector('#transfer-open').addEventListener('click', () => {
   openFeatureDialog(transferDialog);
 });
 document.querySelector('#install-open').addEventListener('click', () => {
-  selectedAPK = null; renderSelection('install-selection', []);
-  document.querySelector('#install-error').textContent = '';
+  if (!installInProgress) {
+    selectedAPK = null; renderSelection('install-selection', []);
+    const status = document.querySelector('#install-error');
+    status.className = 'dialog-error install-status';
+    status.textContent = '';
+  }
   openFeatureDialog(installDialog);
 });
 document.querySelectorAll('[data-close-dialog]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.closeDialog).close()));
@@ -1269,12 +1402,15 @@ document.querySelector('#email-test').addEventListener('click', async () => {
   status.textContent = '正在测试 SMTP…';
   try {
     await saveEmailSettings();
-    const response = await fetch('/api/notifications/email/test', {method:'POST'});
+    const serial = centerDeviceSerial();
+    if (!serial) throw new Error('请先选择主设备并设置收件邮箱');
+    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/email-recipient/test`, {method:'POST'});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '测试邮件发送失败');
     status.textContent = '测试邮件已发送';
   } catch (error) { status.textContent = error.message; }
 });
+document.querySelector('#save-email-recipient-button').addEventListener('click', saveEmailRecipient);
 setInterval(() => refreshTelemetry(), 5000);
 setInterval(() => refreshDevices(), 4000);
 
@@ -1664,6 +1800,27 @@ document.querySelector('#screen-on-button').addEventListener('click', () => {
 });
 
 document.querySelector('#stop-button').addEventListener('click', () => stopViewer(active?.serial));
+fullscreenButton.addEventListener('click', openDeviceFullscreen);
+document.querySelector('#fullscreen-close-button').addEventListener('click', closeDeviceFullscreen);
+fullscreenDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeDeviceFullscreen();
+});
+fullscreenDialog.addEventListener('close', restoreDeviceFullscreenPreview);
+document.addEventListener('fullscreenchange', () => {
+  if (fullscreenCardState && fullscreenDialog.open && document.fullscreenElement !== fullscreenDialog) {
+    closeDeviceFullscreen();
+  }
+});
+fullscreenPreviewHost.addEventListener('click', event => {
+  const action = event.target.closest('[data-action]')?.dataset.action;
+  const state = fullscreenCardState;
+  if (!action || !state) return;
+  closeDeviceFullscreen();
+  if (action === 'pair') openPairDialog(state.device);
+  else if (action === 'view') startViewerAfterWake(state.device.serial);
+  else if (action === 'connect') connectPairedDevice(state.device, event.target.closest('[data-action="connect"]'));
+});
 saveSettingsButton.addEventListener('click', saveDeviceSettings);
 saveConcurrencyButton.addEventListener('click', saveConcurrencyLimit);
 window.addEventListener('resize', () => {

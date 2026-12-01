@@ -41,7 +41,7 @@ func TestValidVirtualPathRejectsTraversal(t *testing.T) {
 			t.Errorf("validVirtualPath(%q) accepted an unsafe path", value)
 		}
 	}
-	for _, value := range []string{"", "Downloads/EasyPhoneShare", "/DCIM/photo.jpg"} {
+	for _, value := range []string{"", "Download/EasyPhoneShare", "/DCIM/photo.jpg"} {
 		if !validVirtualPath(value) {
 			t.Errorf("validVirtualPath(%q) rejected a normal path", value)
 		}

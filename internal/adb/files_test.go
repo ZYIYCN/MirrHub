@@ -8,7 +8,7 @@ func TestSharedPathIsConfinedToStorageRoot(t *testing.T) {
 			t.Errorf("sharedPath(%q) accepted an unsafe path", input)
 		}
 	}
-	for input, want := range map[string]string{"": "/sdcard", "/Downloads/EasyPhoneShare": "/sdcard/Downloads/EasyPhoneShare", "DCIM/photo.jpg": "/sdcard/DCIM/photo.jpg"} {
+	for input, want := range map[string]string{"": "/sdcard", "/Download/EasyPhoneShare": "/sdcard/Download/EasyPhoneShare", "DCIM/photo.jpg": "/sdcard/DCIM/photo.jpg"} {
 		got, err := sharedPath(input)
 		if err != nil || got != want {
 			t.Errorf("sharedPath(%q) = %q, %v; want %q", input, got, err, want)
