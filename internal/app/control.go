@@ -217,6 +217,12 @@ func (current *session) clearControlWriter(writer io.WriteCloser) {
 	current.controlMu.Unlock()
 }
 
+func (current *session) controlWriterReady() bool {
+	current.controlMu.Lock()
+	defer current.controlMu.Unlock()
+	return current.controlWriter != nil
+}
+
 func (current *session) writeControl(data []byte) error {
 	current.controlMu.Lock()
 	defer current.controlMu.Unlock()

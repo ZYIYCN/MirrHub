@@ -9,10 +9,13 @@ import (
 var (
 	batteryLevelPattern = regexp.MustCompile(`(?m)^\s*level:\s*(\d+)`)
 	cpuTotalPattern     = regexp.MustCompile(`(?im)^\s*total:\s*([0-9.]+)%`)
+	cpuTotalLinePattern = regexp.MustCompile(`(?im)^\s*([0-9.]+)%\s+TOTAL:`)
 	memoryTotalPattern  = regexp.MustCompile(`(?m)^MemTotal:\s*(\d+) kB`)
 	memoryAvailPattern  = regexp.MustCompile(`(?m)^MemAvailable:\s*(\d+) kB`)
-	dataStatePattern    = regexp.MustCompile(`(?m)mDataConnectionState=(\d+)`)
+	dataStatePattern    = regexp.MustCompile(`(?m)mDataConnectionState=(-?\d+)`)
+	dataEnabledPattern  = regexp.MustCompile(`(?m)mUserMobileDataState=\s*(true|false)`)
 	simStatePattern     = regexp.MustCompile(`(?m)mSimState=([A-Z_]+)`)
+	simPropertyPattern  = regexp.MustCompile(`(?m)^SIM:\s*(.*)$`)
 	callStatePattern    = regexp.MustCompile(`(?m)mCallState=(\d+)`)
 	diskSpacePattern    = regexp.MustCompile(`(?m)\s(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+/sdcard\s*$`)
 
@@ -46,14 +49,29 @@ func parseDeviceStatus(output string) map[string]any {
 	} else if strings.Contains(output, "Wi-Fi is disabled") || strings.Contains(output, "mWifiEnabled=false") {
 		status["wifi"] = "disabled"
 	}
-	if state := matchInt(dataStatePattern, output); state >= 0 {
-		if state == 2 {
+	dataState := matchInt(dataStatePattern, output)
+	if match := dataEnabledPattern.FindStringSubmatch(output); len(match) == 2 {
+		if strings.EqualFold(match[1], "false") {
+			status["mobileData"] = "disabled"
+		} else if dataState == 2 {
+			status["mobileData"] = "connected"
+		} else {
+			status["mobileData"] = "enabled_not_connected"
+		}
+	} else if dataState >= 0 {
+		if dataState == 2 {
 			status["mobileData"] = "connected"
 		} else {
 			status["mobileData"] = "disconnected"
 		}
 	}
-	if match := simStatePattern.FindStringSubmatch(output); len(match) == 2 {
+	if match := simPropertyPattern.FindStringSubmatch(output); len(match) == 2 && strings.TrimSpace(match[1]) != "" {
+		states := strings.Split(strings.TrimSpace(match[1]), ",")
+		for i, state := range states {
+			states[i] = strings.ToLower(strings.TrimSpace(state))
+		}
+		status["sim"] = strings.Join(states, ", ")
+	} else if match := simStatePattern.FindStringSubmatch(output); len(match) == 2 {
 		status["sim"] = strings.ToLower(strings.ReplaceAll(match[1], "_", " "))
 	}
 	if state := matchInt(callStatePattern, output); state >= 0 {
@@ -68,8 +86,12 @@ func parseDeviceStatus(output string) map[string]any {
 	if total, available := matchInt(memoryTotalPattern, output), matchInt(memoryAvailPattern, output); total > 0 && available >= 0 {
 		status["memoryPercent"] = 100 - (available * 100 / total)
 	}
-	if match := cpuTotalPattern.FindStringSubmatch(output); len(match) == 2 {
-		if value, err := strconv.ParseFloat(match[1], 64); err == nil {
+	cpuMatch := cpuTotalPattern.FindStringSubmatch(output)
+	if len(cpuMatch) != 2 {
+		cpuMatch = cpuTotalLinePattern.FindStringSubmatch(output)
+	}
+	if len(cpuMatch) == 2 {
+		if value, err := strconv.ParseFloat(cpuMatch[1], 64); err == nil {
 			status["cpuPercent"] = int(value + 0.5)
 		}
 	}

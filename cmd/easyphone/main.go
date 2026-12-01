@@ -21,7 +21,12 @@ import (
 )
 
 func main() {
-	logger := log.New(os.Stdout, "easyphone ", log.LstdFlags|log.LUTC)
+	stdioMode := len(os.Args) > 1 && os.Args[1] == "mcp-stdio"
+	logOutput := io.Writer(os.Stdout)
+	if stdioMode {
+		logOutput = os.Stderr
+	}
+	logger := log.New(logOutput, "easyphone ", log.LstdFlags|log.LUTC)
 	adbPath, err := exec.LookPath(env("EASYPHONE_ADB", "adb"))
 	if err != nil {
 		logger.Printf("adb executable not found: %v", err)
@@ -33,14 +38,14 @@ func main() {
 	if maxSessions < 1 {
 		maxSessions = 1
 	}
-	if maxSessions > 300 {
-		maxSessions = 300
+	if maxSessions > app.MaxConcurrentSessionsLimit {
+		maxSessions = app.MaxConcurrentSessionsLimit
 	}
 	maxSize := envInt("EASYPHONE_MAX_SIZE", 0)
 	bitrate := envInt("EASYPHONE_BITRATE", 8_000_000)
 	maxFPS := envInt("EASYPHONE_MAX_FPS", 0)
 	udpMin := envInt("EASYPHONE_WEBRTC_UDP_MIN", 40000)
-	udpMax := envInt("EASYPHONE_WEBRTC_UDP_MAX", 41023)
+	udpMax := envInt("EASYPHONE_WEBRTC_UDP_MAX", 40127)
 	if udpMin < 1 || udpMax < udpMin || udpMax > 65535 {
 		logger.Fatal("invalid WebRTC UDP port range")
 	}
@@ -59,6 +64,8 @@ func main() {
 		SettingsPath: env("EASYPHONE_SETTINGS_PATH", "/var/lib/easyphone/settings.json"),
 		PairedPath:   env("EASYPHONE_PAIRED_PATH", "/var/lib/easyphone/paired.json"),
 		EmailPath:    env("EASYPHONE_EMAIL_PATH", "/var/lib/easyphone/email.json"),
+		MCPToken:     os.Getenv("EASYPHONE_MCP_TOKEN"),
+		ArtifactPath: env("EASYPHONE_ARTIFACT_PATH", "/var/lib/easyphone/artifacts"),
 		UDPMin:       uint16(udpMin),
 		UDPMax:       uint16(udpMax),
 		ICEHost:      iceHost,
@@ -67,6 +74,15 @@ func main() {
 	})
 	if err != nil {
 		logger.Fatal(err)
+	}
+	if stdioMode {
+		defer service.Close()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := service.RunMCPStdio(ctx); err != nil && !errors.Is(err, io.EOF) {
+			logger.Printf("MCP stdio stopped: %v", err)
+		}
+		return
 	}
 
 	addr := env("EASYPHONE_HTTP_ADDR", "0.0.0.0:8080")

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,8 @@ type Config struct {
 	SettingsPath string
 	PairedPath   string
 	EmailPath    string
+	MCPToken     string
+	ArtifactPath string
 	UDPMin       uint16
 	UDPMax       uint16
 	ICEHost      string
@@ -55,6 +58,10 @@ type Service struct {
 	inventoryReady   bool
 	deviceStatuses   map[string]cachedDeviceStatus
 	sessions         map[string]*session
+	aiSessions       map[string]*aiSession
+	screens          map[string]screenSnapshot
+	artifacts        map[string]artifact
+	approvals        map[string]pendingApproval
 	closed           bool
 	monitorCancel    context.CancelFunc
 }
@@ -125,6 +132,10 @@ func New(cfg Config) (*Service, error) {
 		email:          emailStore,
 		sessions:       make(map[string]*session),
 		deviceStatuses: make(map[string]cachedDeviceStatus),
+		aiSessions:     make(map[string]*aiSession),
+		screens:        make(map[string]screenSnapshot),
+		artifacts:      make(map[string]artifact),
+		approvals:      make(map[string]pendingApproval),
 	}
 	service.startMonitoring()
 	return service, nil
@@ -148,6 +159,9 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /api/devices/{serial}/files/upload", s.uploadPhoneFile)
 	mux.HandleFunc("POST /api/devices/{serial}/install", s.installAPK)
 	mux.HandleFunc("POST /api/devices/{serial}/intent", s.startSystemIntent)
+	mux.HandleFunc("GET /approvals", s.approvalPage)
+	mux.HandleFunc("GET /api/mcp/approvals", s.listPendingApprovals)
+	mux.HandleFunc("POST /api/mcp/approvals/{id}", s.approvePendingApproval)
 	mux.HandleFunc("GET /api/notifications/email", s.getEmailSettings)
 	mux.HandleFunc("PUT /api/notifications/email", s.putEmailSettings)
 	mux.HandleFunc("POST /api/notifications/email/test", s.testEmailSettings)
@@ -155,7 +169,16 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{id}", s.getSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
 	mux.HandleFunc("POST /api/sessions/{id}/close", s.closeSessionBeacon)
+	if s.cfg.MCPToken != "" {
+		registerMCPRoutes(mux, s.authenticateMCP(s.cors(s.mcpHandler())))
+	}
 	return s.authenticate(s.cors(mux))
+}
+
+func registerMCPRoutes(mux *http.ServeMux, handler http.Handler) {
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions} {
+		mux.Handle(method+" /mcp", handler)
+	}
 }
 
 func (s *Service) Close() {
@@ -172,9 +195,23 @@ func (s *Service) Close() {
 	for _, current := range s.sessions {
 		sessions = append(sessions, current)
 	}
+	aiSessions := make([]*aiSession, 0, len(s.aiSessions))
+	for _, current := range s.aiSessions {
+		aiSessions = append(aiSessions, current)
+	}
+	artifacts := make([]string, 0, len(s.artifacts))
+	for _, current := range s.artifacts {
+		artifacts = append(artifacts, current.path)
+	}
 	s.mu.Unlock()
 	for _, current := range sessions {
 		s.closeSession(current)
+	}
+	for _, current := range aiSessions {
+		current.cancel()
+	}
+	for _, path := range artifacts {
+		_ = os.Remove(path)
 	}
 }
 
@@ -580,12 +617,14 @@ func (s *Service) stream(current *session) {
 			return
 		}
 		current.setControlWriter(stdin)
+		s.attachAISessionToBrowser(current)
 		var previousPTS int64
 		streamErr := video.ReadEncodedFrames(stdout, func(frame video.EncodedFrame) error {
 			if current.ctx.Err() != nil {
 				return current.ctx.Err()
 			}
 			if frame.CodecFlags&controlResponseFlag != 0 {
+				s.recordAIControlResponse(current.serial, frame.CodecFlags, frame.Data)
 				current.sendControlResponse(frame.CodecFlags, frame.Data)
 				return nil
 			}
@@ -710,7 +749,18 @@ func (s *Service) removeSession(current *session) {
 	if s.sessions[current.id] == current {
 		delete(s.sessions, current.id)
 	}
+	var ai *aiSession
+	if candidate := s.aiSessions[current.serial]; candidate != nil {
+		candidate.mu.Lock()
+		if candidate.browser == current {
+			ai = candidate
+		}
+		candidate.mu.Unlock()
+	}
 	s.mu.Unlock()
+	if ai != nil {
+		ai.cancel()
+	}
 }
 
 func (s *Service) findSession(id string) *session {
@@ -724,6 +774,10 @@ func (s *Service) authenticate(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		user, password, ok := r.BasicAuth()
 		if !ok || user != "easyphone" || password != s.cfg.Password {
 			w.Header().Set("WWW-Authenticate", `Basic realm="EasyPhone", charset="UTF-8"`)

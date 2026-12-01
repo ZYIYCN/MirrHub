@@ -11,6 +11,8 @@ import (
 
 const settingsVersion = 1
 
+const MaxConcurrentSessionsLimit = 64
+
 type DeviceSettings struct {
 	MaxSize int `json:"maxSize"`
 	Bitrate int `json:"bitrate"`
@@ -39,7 +41,7 @@ func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency .
 		return nil, fmt.Errorf("invalid default device settings: %w", err)
 	}
 	concurrency := 12
-	if len(defaultConcurrency) > 0 && defaultConcurrency[0] >= 1 && defaultConcurrency[0] <= 300 {
+	if len(defaultConcurrency) > 0 && defaultConcurrency[0] >= 1 && defaultConcurrency[0] <= MaxConcurrentSessionsLimit {
 		concurrency = defaultConcurrency[0]
 	}
 	store := &SettingsStore{
@@ -72,10 +74,10 @@ func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency .
 		store.devices[serial] = settings
 	}
 	if saved.MaxConcurrentSessions != 0 {
-		if err := validateConcurrentSessions(saved.MaxConcurrentSessions); err != nil {
-			return nil, fmt.Errorf("invalid saved concurrency limit: %w", err)
+		if saved.MaxConcurrentSessions < 1 {
+			return nil, errors.New("invalid saved concurrency limit: must be at least 1")
 		}
-		store.maxConcurrentSessions = saved.MaxConcurrentSessions
+		store.maxConcurrentSessions = min(saved.MaxConcurrentSessions, MaxConcurrentSessionsLimit)
 	}
 	return store, nil
 }
@@ -157,8 +159,8 @@ func (s *SettingsStore) persistLocked() error {
 }
 
 func validateConcurrentSessions(limit int) error {
-	if limit < 1 || limit > 300 {
-		return errors.New("maxConcurrentSessions must be between 1 and 300")
+	if limit < 1 || limit > MaxConcurrentSessionsLimit {
+		return fmt.Errorf("maxConcurrentSessions must be between 1 and %d", MaxConcurrentSessionsLimit)
 	}
 	return nil
 }

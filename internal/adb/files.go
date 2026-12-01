@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -207,11 +208,126 @@ func (c *Client) RenameFile(ctx context.Context, serial, oldPath, newPath string
 }
 
 func (c *Client) DeviceStatus(ctx context.Context, serial string) (map[string]any, error) {
-	output, err := c.shell(ctx, serial, "sh", "-c", "echo BATTERY; dumpsys battery; echo WIFI; dumpsys wifi; echo CONNECTIVITY; dumpsys connectivity; echo MEMORY; cat /proc/meminfo; echo CPU; dumpsys cpuinfo; echo SPACE; df -k /sdcard")
+	output, err := c.shell(ctx, serial, "sh", "-c", "echo BATTERY; dumpsys battery; echo WIFI; dumpsys wifi; echo CONNECTIVITY; dumpsys connectivity; echo MEMORY; cat /proc/meminfo; echo CPU; dumpsys cpuinfo; echo SIM:; getprop gsm.sim.state; dumpsys telephony.registry; echo SPACE; df -k /sdcard")
 	if err != nil {
 		return nil, err
 	}
 	return parseDeviceStatus(string(output)), nil
+}
+
+// Screenshot captures the current default display as a PNG image.
+func (c *Client) Screenshot(ctx context.Context, serial string) ([]byte, error) {
+	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid ADB serial")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, c.path, "-s", serial, "exec-out", "screencap", "-p").Output()
+	if err != nil {
+		return nil, fmt.Errorf("capture Android screenshot: %w", err)
+	}
+	if len(data) < 8 || string(data[:8]) != "\x89PNG\r\n\x1a\n" {
+		return nil, fmt.Errorf("Android returned an invalid PNG screenshot")
+	}
+	return data, nil
+}
+
+// UIHierarchy returns the current accessibility hierarchy as UI Automator XML.
+// Unsupported devices return an error that callers can expose as an unavailable capability.
+func (c *Client) UIHierarchy(ctx context.Context, serial string) ([]byte, error) {
+	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid ADB serial")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	var token [8]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return nil, err
+	}
+	remote := "/data/local/tmp/easyphone-ui-" + hex.EncodeToString(token[:]) + ".xml"
+	if _, err := c.shell(ctx, serial, "uiautomator", "dump", remote); err != nil {
+		return nil, fmt.Errorf("UI hierarchy unavailable: %w", err)
+	}
+	defer func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cleanupCancel()
+		_, _ = c.shell(cleanupCtx, serial, "rm", "-f", remote)
+	}()
+	data, err := c.shell(ctx, serial, "cat", remote)
+	if err != nil {
+		return nil, fmt.Errorf("read UI hierarchy: %w", err)
+	}
+	if len(data) == 0 || len(data) > 8<<20 || !strings.Contains(string(data), "<hierarchy") {
+		return nil, fmt.Errorf("Android returned an invalid UI hierarchy")
+	}
+	return data, nil
+}
+
+type AppInfo struct {
+	PackageName string `json:"packageName"`
+	VersionName string `json:"versionName,omitempty"`
+	VersionCode string `json:"versionCode,omitempty"`
+	System      bool   `json:"system"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// ListApps returns installed third-party and system package identifiers.
+func (c *Client) ListApps(ctx context.Context, serial string, includeSystem bool) ([]AppInfo, error) {
+	args := []string{"pm", "list", "packages", "--show-versioncode"}
+	if !includeSystem {
+		args = append(args, "-3")
+	}
+	output, err := c.shell(ctx, serial, args...)
+	if err != nil {
+		return nil, err
+	}
+	apps := make([]AppInfo, 0)
+	for _, line := range strings.Split(string(output), "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "package:"))
+		if line == "" {
+			continue
+		}
+		pkg, versionCode, _ := strings.Cut(line, " versionCode:")
+		apps = append(apps, AppInfo{PackageName: pkg, VersionCode: versionCode, System: strings.HasPrefix(pkg, "com.android.") || strings.HasPrefix(pkg, "com.google.android.") || strings.HasPrefix(pkg, "android."), Enabled: true})
+	}
+	sort.Slice(apps, func(i, j int) bool { return apps[i].PackageName < apps[j].PackageName })
+	return apps, nil
+}
+
+func (c *Client) LaunchApp(ctx context.Context, serial, packageName string) error {
+	if !validAndroidPackage(packageName) {
+		return fmt.Errorf("invalid Android package name")
+	}
+	_, err := c.shell(ctx, serial, "monkey", "-p", packageName, "-c", "android.intent.category.LAUNCHER", "1")
+	return err
+}
+
+func (c *Client) StopApp(ctx context.Context, serial, packageName string) error {
+	if !validAndroidPackage(packageName) {
+		return fmt.Errorf("invalid Android package name")
+	}
+	_, err := c.shell(ctx, serial, "am", "force-stop", packageName)
+	return err
+}
+
+func (c *Client) UninstallApp(ctx context.Context, serial, packageName string) error {
+	if !validAndroidPackage(packageName) {
+		return fmt.Errorf("invalid Android package name")
+	}
+	_, err := c.shell(ctx, serial, "pm", "uninstall", packageName)
+	return err
+}
+
+func validAndroidPackage(value string) bool {
+	if len(value) < 3 || len(value) > 255 || !strings.Contains(value, ".") {
+		return false
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') && char != '.' && char != '_' {
+			return false
+		}
+	}
+	return !strings.HasPrefix(value, ".") && !strings.HasSuffix(value, ".") && !strings.Contains(value, "..")
 }
 
 func (c *Client) EventSignals(ctx context.Context, serial string) (map[string]any, error) {
@@ -252,6 +368,8 @@ func (c *Client) StartSystemIntent(ctx context.Context, serial, intent string) e
 		args = []string{"am", "start", "-a", "android.intent.action.SENDTO", "-d", "smsto:"}
 	case "settings":
 		args = []string{"am", "start", "-a", "android.settings.SETTINGS"}
+	case "screen-on":
+		args = []string{"input", "keyevent", "224"}
 	default:
 		return fmt.Errorf("unknown system app")
 	}

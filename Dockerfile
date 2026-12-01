@@ -34,12 +34,13 @@ ENV EASYPHONE_HTTP_ADDR=0.0.0.0:8080 \
     EASYPHONE_SETTINGS_PATH=/var/lib/easyphone/settings.json \
     EASYPHONE_PAIRED_PATH=/var/lib/easyphone/paired.json \
     EASYPHONE_EMAIL_PATH=/var/lib/easyphone/email.json \
-    EASYPHONE_MAX_SESSIONS=2 \
+    EASYPHONE_ARTIFACT_PATH=/var/lib/easyphone/artifacts \
+    EASYPHONE_MAX_SESSIONS=12 \
     EASYPHONE_MAX_SIZE=0 \
     EASYPHONE_BITRATE=8000000 \
     EASYPHONE_MAX_FPS=0 \
     EASYPHONE_WEBRTC_UDP_MIN=40000 \
-    EASYPHONE_WEBRTC_UDP_MAX=40100
-EXPOSE 8080/tcp 40000-40100/udp
+    EASYPHONE_WEBRTC_UDP_MAX=40127
+EXPOSE 8080/tcp 40000-40127/udp
 VOLUME ["/root/.android", "/var/lib/easyphone"]
 ENTRYPOINT ["/usr/local/bin/easyphone"]

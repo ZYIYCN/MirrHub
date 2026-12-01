@@ -6,6 +6,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Small shell-launched Android capture process. It mirrors the default display
@@ -22,6 +26,32 @@ public final class Main {
     private static final int FLAG_CODEC_CONFIG = 2;
     private static final byte[] ANNEX_B_START_CODE = new byte[] {0, 0, 0, 1};
     private static Object shellContext;
+
+    private static final class VideoSize {
+        final int width;
+        final int height;
+
+        VideoSize(int width, int height) {
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private static final class EncoderConfig {
+        final Object codec;
+        final int width;
+        final int height;
+        final int frameRate;
+        final String name;
+
+        EncoderConfig(Object codec, int width, int height, int frameRate, String name) {
+            this.codec = codec;
+            this.width = width;
+            this.height = height;
+            this.frameRate = frameRate;
+            this.name = name;
+        }
+    }
 
     private Main() {
     }
@@ -124,31 +154,14 @@ public final class Main {
             Class<?> binderClass = Class.forName("android.os.IBinder");
             Class<?> rectClass = Class.forName("android.graphics.Rect");
 
-            codec = codecClass.getMethod("createEncoderByType", String.class).invoke(null, MIME_AVC);
-            Object format = formatClass.getMethod("createVideoFormat", String.class, int.class, int.class)
-                    .invoke(null, MIME_AVC, outputWidth, outputHeight);
-            Method setInteger = formatClass.getMethod("setInteger", String.class, int.class);
-            setInteger.invoke(format, "color-format", COLOR_FORMAT_SURFACE);
-            setInteger.invoke(format, "bitrate", bitrate);
-            // MediaCodec requires a nominal rate. Like scrcpy, use 60 and apply a
-            // separate encoder hint only when the user requests an FPS limit.
-            setInteger.invoke(format, "frame-rate", 60);
-            setInteger.invoke(format, "i-frame-interval", 1);
-            setIntegerIfAvailable(formatClass, format, "color-range", 2);
-            setLongIfAvailable(formatClass, format, "repeat-previous-frame-after", 100000L);
-            if (sdkInt() >= 23) {
-                setIntegerIfAvailable(formatClass, format, "priority", 0);
-            }
-            if (sdkInt() >= 26) {
-                setIntegerIfAvailable(formatClass, format, "latency", 1);
-            }
-            if (maxFps > 0) {
-                setFloatIfAvailable(formatClass, format, "max-fps-to-encoder", (float) maxFps);
-            }
-            int encodeFlag = codecClass.getField("CONFIGURE_FLAG_ENCODE").getInt(null);
-            codecClass.getMethod("configure", formatClass, Class.forName("android.view.Surface"),
-                    Class.forName("android.media.MediaCrypto"), int.class)
-                    .invoke(codec, format, null, null, encodeFlag);
+            EncoderConfig encoder = configureEncoder(codecClass, formatClass, outputWidth, outputHeight, bitrate, maxFps);
+            codec = encoder.codec;
+            outputWidth = encoder.width;
+            outputHeight = encoder.height;
+            System.err.println(TAG + ": selected encoder " + encoder.name + " at " + outputWidth + "x"
+                    + outputHeight + " @ " + encoder.frameRate + " fps (ADB display " + sourceWidth + "x"
+                    + sourceHeight + ")");
+            System.err.flush();
             inputSurface = codecClass.getMethod("createInputSurface").invoke(codec);
 
             Class<?> surfaceControl = Class.forName("android.view.SurfaceControl");
@@ -231,6 +244,172 @@ public final class Main {
             }
             videoOutput.flush();
         }
+    }
+
+    private static EncoderConfig configureEncoder(Class<?> codecClass, Class<?> formatClass,
+            int targetWidth, int targetHeight, int bitrate, int maxFps) throws Exception {
+        List<VideoSize> sizes = candidateSizes(targetWidth, targetHeight);
+        int[] frameRates = candidateFrameRates(maxFps);
+        List<String> unreportedNames = new ArrayList<String>();
+
+        try {
+            Class<?> listClass = Class.forName("android.media.MediaCodecList");
+            int allCodecs = listClass.getField("ALL_CODECS").getInt(null);
+            Object codecList = listClass.getConstructor(int.class).newInstance(allCodecs);
+            Object infos = listClass.getMethod("getCodecInfos").invoke(codecList);
+            int count = java.lang.reflect.Array.getLength(infos);
+            for (int i = 0; i < count; i++) {
+                Object info = java.lang.reflect.Array.get(infos, i);
+                if (!((Boolean) info.getClass().getMethod("isEncoder").invoke(info)).booleanValue()) {
+                    continue;
+                }
+                String[] types = (String[]) info.getClass().getMethod("getSupportedTypes").invoke(info);
+                boolean supportsAVC = false;
+                for (String type : types) {
+                    if (MIME_AVC.equalsIgnoreCase(type)) {
+                        supportsAVC = true;
+                        break;
+                    }
+                }
+                if (!supportsAVC) {
+                    continue;
+                }
+
+                String name = (String) info.getClass().getMethod("getName").invoke(info);
+                Object videoCapabilities = null;
+                try {
+                    Object capabilities = info.getClass().getMethod("getCapabilitiesForType", String.class)
+                            .invoke(info, MIME_AVC);
+                    videoCapabilities = capabilities.getClass().getMethod("getVideoCapabilities").invoke(capabilities);
+                } catch (Throwable error) {
+                    System.err.println(TAG + ": could not query AVC capabilities for " + name + ": " + rootCause(error));
+                }
+                if (videoCapabilities == null) {
+                    unreportedNames.add(name);
+                } else {
+                    boolean reportedSupportedSize = false;
+                    Method supportsSize = videoCapabilities.getClass().getMethod(
+                            "areSizeAndRateSupported", int.class, int.class, double.class);
+                    for (int frameRate : frameRates) {
+                        for (VideoSize size : sizes) {
+                            boolean supported = ((Boolean) supportsSize.invoke(videoCapabilities,
+                                    size.width, size.height, (double) frameRate)).booleanValue();
+                            if (!supported) {
+                                continue;
+                            }
+                            reportedSupportedSize = true;
+                            EncoderConfig configured = tryConfigureEncoder(codecClass, formatClass, name,
+                                    size, frameRate, bitrate);
+                            if (configured != null) {
+                                return configured;
+                            }
+                        }
+                    }
+                    if (!reportedSupportedSize) {
+                        System.err.println(TAG + ": codec " + name
+                                + " reports no supported AVC size/rate in the requested range; trying conservative sizes anyway");
+                        unreportedNames.add(name);
+                    }
+                }
+            }
+        } catch (Throwable error) {
+            System.err.println(TAG + ": AVC capability enumeration unavailable: " + rootCause(error));
+            if (unreportedNames.isEmpty()) {
+                unreportedNames.add("<default>");
+            }
+        }
+
+        for (String name : unreportedNames) {
+            for (int frameRate : frameRates) {
+                for (VideoSize size : sizes) {
+                    EncoderConfig configured = tryConfigureEncoder(codecClass, formatClass, name,
+                            size, frameRate, bitrate);
+                    if (configured != null) {
+                        return configured;
+                    }
+                }
+            }
+        }
+        throw new IllegalStateException("no H.264 encoder accepted a supported size and frame rate (requested "
+                + targetWidth + "x" + targetHeight + ", maxFps=" + maxFps + ")");
+    }
+
+    private static EncoderConfig tryConfigureEncoder(Class<?> codecClass, Class<?> formatClass, String name,
+            VideoSize size, int frameRate, int bitrate) {
+        Object codec = null;
+        try {
+            if ("<default>".equals(name)) {
+                codec = codecClass.getMethod("createEncoderByType", String.class).invoke(null, MIME_AVC);
+            } else {
+                codec = codecClass.getMethod("createByCodecName", String.class).invoke(null, name);
+            }
+            Object format = formatClass.getMethod("createVideoFormat", String.class, int.class, int.class)
+                    .invoke(null, MIME_AVC, size.width, size.height);
+            Method setInteger = formatClass.getMethod("setInteger", String.class, int.class);
+            setInteger.invoke(format, "color-format", COLOR_FORMAT_SURFACE);
+            setInteger.invoke(format, "bitrate", bitrate);
+            setInteger.invoke(format, "frame-rate", frameRate);
+            setInteger.invoke(format, "i-frame-interval", 1);
+            int encodeFlag = codecClass.getField("CONFIGURE_FLAG_ENCODE").getInt(null);
+            codecClass.getMethod("configure", formatClass, Class.forName("android.view.Surface"),
+                    Class.forName("android.media.MediaCrypto"), int.class)
+                    .invoke(codec, format, null, null, encodeFlag);
+            return new EncoderConfig(codec, size.width, size.height, frameRate, name);
+        } catch (Throwable error) {
+            System.err.println(TAG + ": encoder " + name + " rejected " + size.width + "x" + size.height
+                    + " @ " + frameRate + " fps: " + rootCause(error));
+            if (codec != null) {
+                try {
+                    codecClass.getMethod("release").invoke(codec);
+                } catch (Throwable ignored) {
+                    // Continue trying the next reported codec configuration.
+                }
+            }
+            return null;
+        }
+    }
+
+    private static List<VideoSize> candidateSizes(int width, int height) {
+        List<VideoSize> sizes = new ArrayList<VideoSize>();
+        Set<String> seen = new HashSet<String>();
+        double[] scales = new double[] {1.0, 0.9, 0.8, 0.75, 0.67, 0.6, 0.5, 0.4, 0.33, 0.25};
+        for (double scale : scales) {
+            int candidateWidth = ((int) Math.floor(width * scale)) & ~1;
+            int candidateHeight = ((int) Math.floor(height * scale)) & ~1;
+            if (candidateWidth < 2 || candidateHeight < 2) {
+                continue;
+            }
+            String key = candidateWidth + "x" + candidateHeight;
+            if (seen.add(key)) {
+                sizes.add(new VideoSize(candidateWidth, candidateHeight));
+            }
+        }
+        return sizes;
+    }
+
+    private static int[] candidateFrameRates(int maxFps) {
+        int limit = maxFps > 0 ? Math.min(maxFps, 60) : 60;
+        int[] common = new int[] {60, 30, 24, 15};
+        List<Integer> rates = new ArrayList<Integer>();
+        rates.add(Integer.valueOf(limit));
+        for (int rate : common) {
+            if (rate < limit) {
+                rates.add(Integer.valueOf(rate));
+            }
+        }
+        int[] result = new int[rates.size()];
+        for (int i = 0; i < rates.size(); i++) {
+            result[i] = rates.get(i).intValue();
+        }
+        return result;
+    }
+
+    private static Throwable rootCause(Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause;
     }
 
     private static Object createMirroringDisplay(int width, int height, Object surface) throws Exception {

@@ -20,6 +20,7 @@ On Windows Docker Desktop, use the base `compose.yaml` without `compose.linux-us
 
 ```dotenv
 EASYPHONE_PASSWORD=replace-with-a-long-random-password
+EASYPHONE_MCP_TOKEN=replace-with-a-different-long-random-token
 EASYPHONE_ICE_HOST_CANDIDATE=127.0.0.1
 ```
 
@@ -46,7 +47,7 @@ For this Windows Docker Desktop test, use `127.0.0.1` because the browser will o
 
    Confirm the phone is listed with state `device`.
 
-5. Open `http://localhost:8080`, enter username `easyphone` and the password from `.env`, then click the phone in the list. The UDP range `40000-40100` is published for WebRTC video.
+5. Open `http://localhost:8080`, enter username `easyphone` and the password from `.env`, then click the phone in the list. The UDP range `40000-40127` is published for WebRTC video.
 
 This exercises the Docker image, device discovery, browser page, and live video. It uses ADB over Wi-Fi because Docker Desktop does not directly pass Windows USB devices into Linux containers. Disconnect Wireless debugging when finished if you do not want ADB available over the network.
 
@@ -61,6 +62,34 @@ The device gallery uses Three.js `CSS3DRenderer` with native DOM cards so video,
 The selected device's bottom panel also shows ADB-reported CPU, memory, battery, Wi-Fi, mobile-data, and SIM status, plus WebRTC round-trip delay while streaming. The action row can open the system dialer, messaging app, and settings; install a validated APK; transfer files to `Downloads/EasyPhoneShare`; and browse/download files from shared storage. File transfers currently stage through the container's temporary directory and are limited to 2 GiB per request.
 
 SMTP settings are configured in the **邮件通知** dialog and saved to `/var/lib/easyphone/email.json` in the persistent data volume. EasyPhone can email device disconnects and best-effort incoming call/SMS detections. Call/SMS detection uses ADB-visible Android system state and notifications without installing a companion APK, so availability varies by Android version and vendor ROM. Protect the EasyPhone page with `EASYPHONE_PASSWORD` before configuring SMTP credentials.
+
+## AI control through MCP
+
+EasyPhone exposes a Model Context Protocol server for Codex, Claude Desktop, and other MCP clients. Set both `EASYPHONE_PASSWORD` and a long random `EASYPHONE_MCP_TOKEN` in `.env`, then restart the container. The Streamable HTTP endpoint is `http://<easyphone-host>:8080/mcp`; configure the MCP client to send the token as a Bearer credential. MCP access is disabled when the token is empty. Protect the endpoint with a trusted LAN or HTTPS reverse proxy when connecting remotely.
+
+The server provides device discovery and status, screenshots and UI trees, revision-checked tap/swipe, key/text input, notification and quick-settings panels, screen power/rotation commands, sessions, app discovery/launch/stop/install/uninstall, and shared-storage file listing/transfers. Each response identifies the device and relevant state; after actions, observe the screen again. Uninstall and file deletion are two-step operations: the AI first creates an approval request, a person reviews the exact app or path at `http://<easyphone-host>:8080/approvals` using the EasyPhone web password, and only then can the AI complete that operation. UI contents are untrusted and cannot approve actions.
+
+MCP control and browser viewing can run at the same time. When the device is already open in the web UI, `start_session` attaches AI control to that stream's Android helper, so taps, swipes, keys, and text are visible in the live browser video without restarting it. `get_screen` and `get_ui_tree` use read-only ADB queries alongside the H.264 stream and do not stop or replace the browser capture. Stopping the MCP session releases only the AI control lease; the browser stream remains active.
+
+For a local MCP client that can launch a process with access to the same ADB server, run `easyphone mcp-stdio`. This uses newline-delimited JSON-RPC over stdin/stdout; diagnostics are written to stderr. Example process configuration:
+
+```json
+{
+  "mcpServers": {
+    "easyphone": {
+      "command": "easyphone",
+      "args": ["mcp-stdio"],
+      "env": {
+        "EASYPHONE_ADB": "adb",
+        "EASYPHONE_CAPTURE_HELPER": "/usr/local/share/easyphone/capture.jar",
+        "EASYPHONE_PASSWORD": "replace-with-the-EasyPhone-web-password"
+      }
+    }
+  }
+}
+```
+
+For Docker deployments, use Streamable HTTP since the container already owns the ADB connection. The approval UI requires the EasyPhone Basic Auth password; configure it before enabling destructive tools.
 
 ## Build for another CPU architecture
 

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -54,6 +55,30 @@ func TestValidateDeviceSettings(t *testing.T) {
 		if err := validateDeviceSettings(settings); err == nil {
 			t.Errorf("validateDeviceSettings(%#v) unexpectedly succeeded", settings)
 		}
+	}
+}
+
+func TestConcurrentSessionLimit(t *testing.T) {
+	if err := validateConcurrentSessions(MaxConcurrentSessionsLimit); err != nil {
+		t.Fatalf("maximum concurrency was rejected: %v", err)
+	}
+	if err := validateConcurrentSessions(MaxConcurrentSessionsLimit + 1); err == nil {
+		t.Fatal("concurrency above the maximum unexpectedly succeeded")
+	}
+}
+
+func TestSettingsStoreClampsLegacyConcurrency(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	data := []byte(`{"version":1,"devices":{},"maxConcurrentSessions":300}`)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewSettingsStore(path, DeviceSettings{Bitrate: 8_000_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := store.MaxConcurrentSessions(); got != MaxConcurrentSessionsLimit {
+		t.Fatalf("legacy concurrency = %d, want %d", got, MaxConcurrentSessionsLimit)
 	}
 }
 

@@ -9,7 +9,6 @@
 .device-card{transition:border-color .25s,box-shadow .25s}
 .pair-card-action{position:relative;z-index:1;width:74px;height:74px;padding:0;border:1px solid #8bb5f7;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#87b7ff,#3972cf);color:#071323;box-shadow:0 12px 38px #3c75d288;transition:transform .18s,box-shadow .18s}
 .pair-card-action span{font-size:31px;line-height:1;transform:translateY(5px)}
-.pair-card-action small{font-size:9px;font-weight:700;transform:translateY(-8px)}
 .pair-card-action:hover{transform:scale(1.06);box-shadow:0 15px 44px #4c88e6aa}
 .pair-footer-copy{display:grid;gap:6px;text-align:center}
 .pair-footer-copy strong{font-size:10px;color:#c8d6ea}
@@ -38,7 +37,6 @@
 .card-preview-note{bottom:20px}
 .view-card-action{position:relative;z-index:1;width:90px;height:90px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:#e8f0fc;color:#102038;box-shadow:0 15px 44px #0008,0 0 35px #82aef044;transform:translateY(-32px);transition:transform .18s,background .18s}
 .view-card-action span{font-size:24px;line-height:1;transform:translate(2px,7px)}
-.view-card-action strong{font-size:11px;transform:translateY(-10px)}
 .view-card-action:hover{transform:translateY(-32px) scale(1.06);background:#fff}
 .card-waiting{position:relative;z-index:1;display:grid;justify-items:center;gap:18px;color:#8291a6;font-size:10px}
 .streaming-card{border-color:#6f94c8;background:linear-gradient(150deg,#172337 0%,#101722 58%,#0a1019 100%)}
@@ -72,6 +70,7 @@
 .add-device-button{height:34px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #344b6c;border-radius:7px;background:#111c2a;color:#b9cbe3;font-size:10px;white-space:nowrap;transition:.2s}.add-device-button span{font-size:15px;line-height:0}.add-device-button:hover{border-color:#789bc9;color:#e5efff;transform:translateY(-1px)}.add-device-dialog .form-grid{margin-bottom:10px}.add-device-dialog .dialog-note{margin-bottom:4px}
 @media(max-width:640px){.dock-state{gap:7px}.add-device-button{height:31px;padding:0 8px;font-size:9px}.device-dock.empty-dock .dock-state{gap:6px}.device-dock.empty-dock .stream-badge{display:none}}
 .connect-card-action{border:1px solid #8bb5f7;background:linear-gradient(145deg,#dce9fc,#9fbbe5);color:#102038}.connect-card-action:disabled{opacity:.62;cursor:wait;transform:translateY(-32px)}
+.permission-path{margin:12px 0;padding:12px;border:1px solid #3d5577;border-radius:7px;background:#0b1420;color:#d8e6fa;font-size:12px;line-height:1.7;font-weight:600}
 :root,body{background:#000}
 .gallery-viewport{width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}
 @media(max-width:640px){.gallery-viewport{margin-left:-12px;margin-right:-12px}}
@@ -103,8 +102,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,.session-viewer:fo
   border:0;
   border-radius:8px;
   background:linear-gradient(145deg,rgba(45,68,99,.48),rgba(12,21,34,.64) 52%,rgba(5,10,18,.76));
-  backdrop-filter:blur(24px) saturate(155%);
-  -webkit-backdrop-filter:blur(24px) saturate(155%);
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
   box-shadow:0 34px 90px rgba(0,0,0,.55),inset 0 1px 0 var(--glass-highlight),inset 1px 0 0 rgba(255,255,255,.07),inset 0 -1px 0 rgba(255,255,255,.035);
 }
 .device-card::after{
@@ -195,3 +194,70 @@ input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
   button,.device-card,.device-dock-glass,.pair-dialog,.scan-dialog,.feature-dialog{backdrop-filter:none;-webkit-backdrop-filter:none}
   .device-card{background:#101a28}.device-dock-glass{background:#0d1622f5}
 }
+
+/* Dock actions stay on one row when possible and wrap button-by-button. */
+.control-toolbar{
+  display:block;
+  min-height:0;
+  overflow:visible;
+}
+.control-row{
+  min-width:0;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px;
+  overflow:visible;
+}
+.control-row>.control-group{display:contents}
+.control-row .control-status{flex:none;max-width:180px;margin-left:auto;padding:0 6px}
+
+.device-settings-dialog{width:min(590px,calc(100% - 24px))}
+.device-settings-content{position:relative}
+.device-settings-sections{display:grid;grid-template-columns:1.55fr 1fr;gap:12px}
+.settings-section{min-width:0;padding:14px;border-radius:14px;background:rgba(255,255,255,.045);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+.settings-section h3{margin:0 0 13px;color:#dfe9f8;font:600 12px Manrope,sans-serif}
+.settings-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.settings-fields-single{grid-template-columns:1fr}
+.settings-fields label{min-width:0;display:grid;gap:6px;color:#9eacc0;font:9px "DM Mono",monospace}
+.settings-fields select,.settings-fields input{width:100%;height:34px;min-width:0;padding:0 9px;border-radius:7px;color:#f0f5fc;background:rgba(5,11,20,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.11),inset 0 -8px 20px rgba(0,0,0,.13),0 6px 16px rgba(0,0,0,.12)}
+.setting-with-unit{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
+.setting-with-unit span{color:#77879d;font-size:8px}
+.settings-actions{min-height:31px;margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.settings-actions .settings-status,.settings-actions .concurrency-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+@media(max-width:640px){
+  .dock-heading{align-items:flex-start;gap:8px}
+  .dock-state{max-width:72%;overflow-x:auto;padding-bottom:4px}
+  .control-toolbar{max-height:none;overflow:visible}
+  .control-row{padding-bottom:3px}
+  .control-row .control-status{display:block;margin-left:0}
+  .device-settings-sections{grid-template-columns:1fr}
+}
+
+/* Device card headers match the preview surface; center actions stay icon-only. */
+.dock-device-summary{display:grid;gap:5px;min-width:0}
+.dock-device-summary h2{margin:0}
+.device-card{transition:border-color .25s}
+.device-card .card-topline{background:linear-gradient(155deg,rgba(104,154,224,.13),rgba(5,11,20,.16))}
+.device-card .view-card-action,
+.device-card .view-card-action:not(:disabled):hover{
+  color:#102038!important;
+  background:#e8f0fc!important;
+  box-shadow:0 15px 44px #0008,0 0 35px #82aef044!important;
+  transform:translateY(-32px);
+}
+.device-card .connect-card-action,
+.device-card .connect-card-action:not(:disabled):hover{
+  color:#102038!important;
+  background:linear-gradient(145deg,#dce9fc,#9fbbe5)!important;
+}
+.device-card .pair-card-action,
+.device-card .pair-card-action:not(:disabled):hover{
+  color:#071323!important;
+  background:linear-gradient(145deg,#87b7ff,#3972cf)!important;
+  box-shadow:0 12px 38px #3c75d288!important;
+  transform:none;
+}
+.device-card .view-card-action span,
+.device-card .pair-card-action span{line-height:1;transform:none}
