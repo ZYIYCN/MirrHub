@@ -18,28 +18,35 @@ type DeviceSettings struct {
 }
 
 type settingsFile struct {
-	Version int                       `json:"version"`
-	Devices map[string]DeviceSettings `json:"devices"`
+	Version               int                       `json:"version"`
+	Devices               map[string]DeviceSettings `json:"devices"`
+	MaxConcurrentSessions int                       `json:"maxConcurrentSessions,omitempty"`
 }
 
 type SettingsStore struct {
-	path     string
-	defaults DeviceSettings
-	mu       sync.RWMutex
-	devices  map[string]DeviceSettings
+	path                  string
+	defaults              DeviceSettings
+	mu                    sync.RWMutex
+	devices               map[string]DeviceSettings
+	maxConcurrentSessions int
 }
 
-func NewSettingsStore(path string, defaults DeviceSettings) (*SettingsStore, error) {
+func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency ...int) (*SettingsStore, error) {
 	if path == "" {
 		return nil, errors.New("settings path is required")
 	}
 	if err := validateDeviceSettings(defaults); err != nil {
 		return nil, fmt.Errorf("invalid default device settings: %w", err)
 	}
+	concurrency := 12
+	if len(defaultConcurrency) > 0 && defaultConcurrency[0] >= 1 && defaultConcurrency[0] <= 300 {
+		concurrency = defaultConcurrency[0]
+	}
 	store := &SettingsStore{
-		path:     path,
-		defaults: defaults,
-		devices:  make(map[string]DeviceSettings),
+		path:                  path,
+		defaults:              defaults,
+		devices:               make(map[string]DeviceSettings),
+		maxConcurrentSessions: concurrency,
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -64,7 +71,34 @@ func NewSettingsStore(path string, defaults DeviceSettings) (*SettingsStore, err
 		}
 		store.devices[serial] = settings
 	}
+	if saved.MaxConcurrentSessions != 0 {
+		if err := validateConcurrentSessions(saved.MaxConcurrentSessions); err != nil {
+			return nil, fmt.Errorf("invalid saved concurrency limit: %w", err)
+		}
+		store.maxConcurrentSessions = saved.MaxConcurrentSessions
+	}
 	return store, nil
+}
+
+func (s *SettingsStore) MaxConcurrentSessions() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.maxConcurrentSessions
+}
+
+func (s *SettingsStore) PutMaxConcurrentSessions(limit int) error {
+	if err := validateConcurrentSessions(limit); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.maxConcurrentSessions
+	s.maxConcurrentSessions = limit
+	if err := s.persistLocked(); err != nil {
+		s.maxConcurrentSessions = previous
+		return err
+	}
+	return nil
 }
 
 func (s *SettingsStore) Get(serial string) DeviceSettings {
@@ -103,7 +137,11 @@ func (s *SettingsStore) persistLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("create settings directory: %w", err)
 	}
-	data, err := json.MarshalIndent(settingsFile{Version: settingsVersion, Devices: s.devices}, "", "  ")
+	data, err := json.MarshalIndent(settingsFile{
+		Version:               settingsVersion,
+		Devices:               s.devices,
+		MaxConcurrentSessions: s.maxConcurrentSessions,
+	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode device settings: %w", err)
 	}
@@ -114,6 +152,13 @@ func (s *SettingsStore) persistLocked() error {
 	if err := os.Rename(temporary, s.path); err != nil {
 		_ = os.Remove(temporary)
 		return fmt.Errorf("commit device settings: %w", err)
+	}
+	return nil
+}
+
+func validateConcurrentSessions(limit int) error {
+	if limit < 1 || limit > 300 {
+		return errors.New("maxConcurrentSessions must be between 1 and 300")
 	}
 	return nil
 }

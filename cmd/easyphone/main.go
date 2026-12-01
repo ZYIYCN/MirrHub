@@ -29,15 +29,18 @@ func main() {
 	}
 
 	devices := adb.New(adbPath, env("EASYPHONE_CAPTURE_HELPER", "/usr/local/share/easyphone/capture.jar"))
-	maxSessions := envInt("EASYPHONE_MAX_SESSIONS", 2)
+	maxSessions := envInt("EASYPHONE_MAX_SESSIONS", 12)
 	if maxSessions < 1 {
 		maxSessions = 1
+	}
+	if maxSessions > 300 {
+		maxSessions = 300
 	}
 	maxSize := envInt("EASYPHONE_MAX_SIZE", 0)
 	bitrate := envInt("EASYPHONE_BITRATE", 8_000_000)
 	maxFPS := envInt("EASYPHONE_MAX_FPS", 0)
 	udpMin := envInt("EASYPHONE_WEBRTC_UDP_MIN", 40000)
-	udpMax := envInt("EASYPHONE_WEBRTC_UDP_MAX", 40100)
+	udpMax := envInt("EASYPHONE_WEBRTC_UDP_MAX", 41023)
 	if udpMin < 1 || udpMax < udpMin || udpMax > 65535 {
 		logger.Fatal("invalid WebRTC UDP port range")
 	}

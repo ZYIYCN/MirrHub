@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {CSS3DObject, CSS3DRenderer} from 'three/addons/renderers/CSS3DRenderer.js';
+import {createDeviceSignalField} from './particle-field.js';
+import liquidGL from './liquidGL.js';
 
 const galleryViewport = document.querySelector('#gallery-viewport');
 const galleryRoot = document.querySelector('#gallery-root');
@@ -7,15 +9,21 @@ const galleryEmpty = document.querySelector('#gallery-empty');
 const scanButton = document.querySelector('#scan-button');
 const serviceNode = document.querySelector('#service-status');
 const deviceDock = document.querySelector('#device-dock');
+const deviceDockGlass = document.querySelector('.device-dock-glass');
 const pairDialog = document.querySelector('#pair-dialog');
 const pairForm = document.querySelector('#pair-form');
 const pairCode = document.querySelector('#pair-code');
 const pairError = document.querySelector('#pair-error');
 const pairDeviceHint = document.querySelector('#pair-device-hint');
-const video = document.querySelector('#screen-video');
-const screenStage = document.querySelector('.screen-stage');
-const overlay = document.querySelector('#video-overlay');
-const overlayMessage = document.querySelector('#video-message');
+const addDeviceButton = document.querySelector('#add-device-button');
+const addDeviceDialog = document.querySelector('#add-device-dialog');
+const addDeviceForm = document.querySelector('#add-device-form');
+const addDeviceError = document.querySelector('#add-device-error');
+const addDeviceConnectButton = document.querySelector('#add-device-connect-button');
+const scanDialog = document.querySelector('#scan-dialog');
+const scanStage = document.querySelector('#scan-stage');
+const scanProgress = document.querySelector('#scan-progress');
+const scanPercent = document.querySelector('#scan-percent');
 const streamBadge = document.querySelector('#stream-badge');
 const currentName = document.querySelector('#viewer-device-name');
 const resolutionNode = document.querySelector('#stream-resolution');
@@ -24,6 +32,9 @@ const bitrateInput = document.querySelector('#setting-bitrate');
 const maxFpsInput = document.querySelector('#setting-max-fps');
 const saveSettingsButton = document.querySelector('#save-settings-button');
 const settingsStatus = document.querySelector('#settings-status');
+const maxConcurrentInput = document.querySelector('#setting-max-concurrent');
+const saveConcurrencyButton = document.querySelector('#save-concurrency-button');
+const concurrencyStatus = document.querySelector('#concurrency-status');
 const controlStatus = document.querySelector('#control-status');
 const controlText = document.querySelector('#control-text');
 const appPackage = document.querySelector('#app-package');
@@ -36,7 +47,7 @@ const installDialog = document.querySelector('#install-dialog');
 let fileDialogPath = '';
 let selectedTransferFiles = [];
 let selectedAPK = null;
-let telemetryBusy = false;
+let settingsLoadRequest = 0;
 
 const androidKeycodes = {
   Escape: 4, Backspace: 67, Enter: 66, NumpadEnter: 66, Tab: 61, Space: 62,
@@ -51,28 +62,81 @@ const androidKeycodes = {
 for (let index = 0; index < 26; index += 1) androidKeycodes[`Key${String.fromCharCode(65 + index)}`] = 29 + index;
 for (let index = 0; index < 10; index += 1) androidKeycodes[`Digit${index}`] = 7 + index;
 
+const sessions = new Map();
+const startingSessions = new Set();
 let active = null;
 let knownDevices = [];
 let centerIndex = 0;
 let centerKey = '';
 let pairingEndpoint = '';
+let pairingAddress = '';
+let manualConnectEndpoint = '';
 let isRefreshing = false;
+let telemetryRequest = 0;
 let lastDeviceError = '';
-let lastDeviceState = '';
+let lastDeviceState = null;
 let isScanning = false;
 let carouselScene = new THREE.Scene();
 let carouselCamera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
 let carouselRenderer = new CSS3DRenderer();
 let carouselObjects = [];
+let dockGlass = null;
 let carouselDragging = false;
 let carouselStartX = 0;
 let carouselStartIndex = 0;
+let carouselStartOffset = 0;
 let carouselDragOffset = 0;
 let carouselMoved = false;
+let carouselAnimationFrame = 0;
 
 carouselRenderer.domElement.className = 'css3d-renderer';
 galleryRoot.appendChild(carouselRenderer.domElement);
+
+function initializeDockGlass() {
+  if (dockGlass || !deviceDockGlass || deviceDock.classList.contains('hidden')) return;
+  if (!deviceDock.offsetWidth || !deviceDock.offsetHeight) return;
+  try {
+    dockGlass = liquidGL({
+      target: '.device-dock-glass',
+      snapshot: 'body',
+      resolution: Math.min(1.25, window.devicePixelRatio || 1),
+      engine: 'auto',
+      zIndex: 21,
+      content: false,
+      refraction: 0.012,
+      aberration: 0.08,
+      bevelDepth: 0.065,
+      bevelWidth: 0.1,
+      frost: 2,
+      shadow: false,
+      specular: true,
+      reveal: 'none',
+      interaction: 'none',
+      tint: 'rgba(8, 14, 24, 0.28)'
+    });
+    document.documentElement.classList.add('liquid-glass-ready');
+  } catch (error) {
+    console.warn('LiquidGL initialization failed; using the CSS glass fallback.', error);
+    document.documentElement.classList.add('liquid-glass-fallback');
+  }
+}
+
+const dockGlassObserver = new MutationObserver(() => requestAnimationFrame(initializeDockGlass));
+dockGlassObserver.observe(deviceDock, {attributes: true, attributeFilter: ['class']});
 carouselCamera.position.z = 1050;
+
+createDeviceSignalField({
+  container: galleryViewport,
+  camera: carouselCamera,
+  getState: () => ({
+    deviceCount: knownDevices.length,
+    dragging: carouselDragging,
+    dragOffset: carouselDragOffset,
+    scanning: isScanning,
+    streaming: sessions.size > 0,
+    error: Boolean(lastDeviceError)
+  })
+});
 
 function browserDiagnostics() {
   return {
@@ -96,30 +160,35 @@ function logError(event, details = {}, error = undefined) {
   console.error(`[EasyPhone] ${event}`, details, error || '');
 }
 
-function resetVideoLayout() {
-  screenStage.style.removeProperty('width');
-  screenStage.style.removeProperty('aspect-ratio');
-  screenStage.style.removeProperty('max-height');
-}
-
-function updateVideoLayout() {
-  const width = video.videoWidth;
-  const height = video.videoHeight;
+function updateVideoLayout(session) {
+  const width = session.video.videoWidth;
+  const height = session.video.videoHeight;
   if (width && height) {
-    resolutionNode.textContent = `${width} × ${height}`;
-    updateStreamingCardAspect();
+    session.videoResolution = `${width} × ${height}`;
+    session.videoAspectRatio = width / height;
+    if (active === session) resolutionNode.textContent = session.videoResolution;
+    requestAnimationFrame(layoutCarousel);
   }
 }
 
-function updateStreamingCardAspect() {
-  if (!active || !video.videoWidth || !video.videoHeight) return;
-  const object = carouselObjects.find(item => item.userData.card.serial === active.serial);
-  if (!object) return;
-  const cardHeight = object.element.offsetHeight || 540;
-  const maximum = galleryViewport.clientWidth * (galleryViewport.clientWidth < 640 ? 0.88 : 0.72);
-  const width = Math.max(120, Math.min(maximum, cardHeight * video.videoWidth / video.videoHeight));
-  object.element.style.width = `${Math.round(width)}px`;
-  layoutCarousel();
+function createSessionViewer(session) {
+  const stage = document.createElement('div');
+  stage.className = 'session-viewer';
+  stage.tabIndex = 0;
+  stage.setAttribute('aria-label', `${session.serial} 手机画面`);
+  const player = document.createElement('video');
+  player.className = 'session-video';
+  player.autoplay = true;
+  player.playsInline = true;
+  player.muted = true;
+  const overlay = document.createElement('div');
+  overlay.className = 'session-overlay';
+  overlay.innerHTML = '<span class="loader"></span><span class="session-message">正在连接手机并启动实时画面…</span>';
+  stage.append(player, overlay);
+  session.viewer = stage;
+  session.video = player;
+  session.overlay = overlay;
+  setupSessionInput(session);
 }
 
 function setSettingsStatus(message, failed = false) {
@@ -130,12 +199,12 @@ function setSettingsStatus(message, failed = false) {
 function setControlStatus(message, state = '') {
   controlStatus.textContent = message;
   controlStatus.className = `control-status ${state}`.trim();
-  screenStage.classList.toggle('control-ready', state === 'ready');
+  active?.viewer?.classList.toggle('control-ready', state === 'ready');
 }
 
-function sendControl(message, transient = false) {
-  const channel = active?.control;
-  if (!active?.controlReady || !channel || channel.readyState !== 'open') {
+function sendControl(message, transient = false, session = active) {
+  const channel = session?.control;
+  if (!session?.controlReady || !channel || channel.readyState !== 'open') {
     if (!transient) setControlStatus('控制通道未就绪', 'error');
     return false;
   }
@@ -144,26 +213,26 @@ function sendControl(message, transient = false) {
   return true;
 }
 
-function pressAndroidKey(keycode, metaState = 0) {
-  sendControl({type: 'key', action: 0, keycode, repeat: 0, metaState});
-  sendControl({type: 'key', action: 1, keycode, repeat: 0, metaState});
+function pressAndroidKey(keycode, metaState = 0, session = active) {
+  sendControl({type: 'key', action: 0, keycode, repeat: 0, metaState}, false, session);
+  sendControl({type: 'key', action: 1, keycode, repeat: 0, metaState}, false, session);
 }
 
-function pointerPosition(event) {
-  const rect = video.getBoundingClientRect();
+function pointerPosition(event, session = active) {
+  const rect = session.video.getBoundingClientRect();
   return {
     x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
     y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
   };
 }
 
-function sendPointer(event, action) {
-  const position = pointerPosition(event);
+function sendPointer(event, action, session = active) {
+  const position = pointerPosition(event, session);
   const pressure = action === 1 || action === 3 ? 0 : (event.pressure || 1);
   return sendControl({
     type: 'touch', action, pointerId: event.pointerId,
     x: position.x, y: position.y, pressure
-  }, action === 2);
+  }, action === 2, session);
 }
 
 function androidMetaState(event) {
@@ -190,7 +259,9 @@ async function pasteBrowserClipboard() {
 
 function setupControlChannel(session) {
   const channel = session.control;
-  channel.onopen = () => setControlStatus('等待手机控制器');
+  channel.onopen = () => {
+    if (active === session) setControlStatus('等待手机控制器');
+  };
   channel.onclose = () => {
     session.controlReady = false;
     if (active === session) setControlStatus('控制通道已关闭', 'error');
@@ -207,30 +278,38 @@ function setupControlChannel(session) {
       session.controlReady = true;
       if (active === session) setControlStatus('可操作', 'ready');
     } else if (message.type === 'clipboard') {
-      controlText.value = message.text || '';
-      try { await navigator.clipboard.writeText(controlText.value); } catch (_) {}
-      setControlStatus('已读取手机剪贴板', 'ready');
+      if (active === session) {
+        controlText.value = message.text || '';
+        try { await navigator.clipboard.writeText(controlText.value); } catch (_) {}
+        setControlStatus('已读取手机剪贴板', 'ready');
+      }
     } else if (message.type === 'error') {
-      setControlStatus(message.message || '操作失败', 'error');
+      if (active === session) setControlStatus(message.message || '操作失败', 'error');
       logError('手机控制操作失败', {serial: session.serial, message: message.message});
     }
   };
 }
 
 async function loadDeviceSettings(serial) {
-  setSettingsStatus('读取中');
-  saveSettingsButton.disabled = true;
+  const updateDock = selectedSerial() === serial;
+  const request = updateDock ? ++settingsLoadRequest : 0;
+  if (updateDock) {
+    setSettingsStatus('读取中');
+    saveSettingsButton.disabled = true;
+  }
   try {
     const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/settings`, {cache: 'no-store'});
     const settings = await response.json();
     if (!response.ok) throw new Error(settings.error || '无法读取画质设置');
-    maxSizeInput.value = String(settings.maxSize);
-    bitrateInput.value = String(settings.bitrate / 1_000_000);
-    maxFpsInput.value = String(settings.maxFps);
-    setSettingsStatus('容器已同步');
+    if (selectedSerial() === serial) {
+      maxSizeInput.value = String(settings.maxSize);
+      bitrateInput.value = String(settings.bitrate / 1_000_000);
+      maxFpsInput.value = String(settings.maxFps);
+      setSettingsStatus('容器已同步');
+    }
     return settings;
   } finally {
-    saveSettingsButton.disabled = false;
+    if (updateDock && request === settingsLoadRequest && selectedSerial() === serial) saveSettingsButton.disabled = false;
   }
 }
 
@@ -260,19 +339,62 @@ async function saveDeviceSettings() {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '无法保存画质设置');
     logInfo('设备画质设置已保存到容器', {serial, ...payload});
-    setSettingsStatus('已保存');
-    if (active?.serial === serial) {
-      await stopViewer();
-      await startViewer(serial);
+    if (selectedSerial() === serial) setSettingsStatus('已保存');
+    if (sessions.has(serial)) {
+      await stopViewer(serial);
+      await startViewer(serial, {select: selectedSerial() === serial});
     } else {
-      setSettingsStatus('已保存到容器');
+      if (selectedSerial() === serial) setSettingsStatus('已保存到容器');
       renderDevices();
     }
   } catch (error) {
     logError('保存设备画质设置失败', {serial, settings}, error);
-    setSettingsStatus(error.message, true);
+    if (selectedSerial() === serial) setSettingsStatus(error.message, true);
   } finally {
-    saveSettingsButton.disabled = false;
+    saveSettingsButton.disabled = !selectedSerial();
+  }
+}
+
+function setConcurrencyStatus(message, failed = false) {
+  concurrencyStatus.textContent = message;
+  concurrencyStatus.classList.toggle('error', failed);
+}
+
+async function loadConcurrencyLimit() {
+  try {
+    const response = await fetch('/api/settings/concurrency', {cache: 'no-store'});
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '无法读取并发限制');
+    maxConcurrentInput.value = String(payload.maxConcurrentSessions);
+    setConcurrencyStatus('已同步');
+  } catch (error) {
+    setConcurrencyStatus(error.message, true);
+  }
+}
+
+async function saveConcurrencyLimit() {
+  const limit = Number(maxConcurrentInput.value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 300) {
+    setConcurrencyStatus('请输入 1–300', true);
+    maxConcurrentInput.focus();
+    return;
+  }
+  saveConcurrencyButton.disabled = true;
+  setConcurrencyStatus('保存中');
+  try {
+    const response = await fetch('/api/settings/concurrency', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({maxConcurrentSessions: limit})
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '无法保存并发限制');
+    maxConcurrentInput.value = String(payload.maxConcurrentSessions);
+    setConcurrencyStatus('已保存');
+  } catch (error) {
+    setConcurrencyStatus(error.message, true);
+  } finally {
+    saveConcurrencyButton.disabled = false;
   }
 }
 
@@ -293,10 +415,14 @@ async function refreshDevices() {
     if (!response.ok) throw new Error(payload.error || '无法读取 ADB 设备');
     const nextDevices = payload.devices || [];
     const nextKey = JSON.stringify(nextDevices.map(({serial,state,endpoint,pairingEndpoint,paired,name})=>[serial,state,endpoint,pairingEndpoint,paired,name]));
-    const currentKey = JSON.stringify(knownDevices.map(({serial,state,endpoint,pairingEndpoint,paired,name})=>[serial,state,endpoint,pairingEndpoint,paired,name]));
     knownDevices = nextDevices;
+    for (const serial of sessions.keys()) {
+      if (!knownDevices.some(device => device.serial === serial && ['device','streaming'].includes(device.state))) {
+        stopViewer(serial);
+      }
+    }
     lastDeviceError = '';
-    if (nextKey !== currentKey) {
+    if (lastDeviceState !== nextKey) {
       renderDevices();
       lastDeviceState = nextKey;
     }
@@ -325,6 +451,7 @@ function renderDevices() {
   }
   galleryEmpty.classList.toggle('visible', knownDevices.length === 0);
   if (knownDevices.length === 0) {
+    active = null;
     deviceDock.classList.remove('hidden');
     deviceDock.classList.add('empty-dock');
     currentName.textContent = '未选择设备';
@@ -337,33 +464,44 @@ function renderDevices() {
     if (index >= 0) centerIndex = index;
   }
   const selected = knownDevices[centerIndex];
+  active = sessions.get(selected?.serial) || null;
   if (!selected?.serial || !['device', 'streaming'].includes(selected.state)) {
     for (const id of ['status-cpu','status-memory','status-battery','status-wifi','status-mobile','status-sim','status-latency']) setStatusValue(id, selected ? '离线' : '不可用');
   }
   knownDevices.forEach((device, index) => {
     const element = document.createElement('article');
     const connected = ['device', 'streaming'].includes(device.state) && !!device.serial;
-    const isViewing = active?.serial === device.serial;
+    const session = sessions.get(device.serial);
+    const isViewing = !!session;
     const title = device.model || device.name || device.product || device.serial || device.endpoint || device.pairingEndpoint || 'Android 设备';
-    const connectedText = device.state === 'streaming' ? '实时投屏' : connected ? '已连接' : device.paired ? '已配对 · 等待连接' : '发现新设备';
+    const connectedText = session ? (session.videoReady ? '实时投屏' : '连接中') : connected ? '已连接' : device.paired ? '已配对 · 等待连接' : '发现新设备';
     element.className = `device-card${index === centerIndex ? ' center-card' : ''}${isViewing ? ' streaming-card' : ''}`;
     let previewContent;
     if (!device.paired) {
       previewContent = '<button type="button" class="pair-card-action" data-action="pair"><span>＋</span><small>配对</small></button>';
-    } else if (isViewing) {
+    } else if (connected && isViewing) {
       previewContent = '';
     } else if (connected) {
       previewContent = '<button type="button" class="view-card-action" data-action="view"><span>▶</span><strong>查看</strong></button>';
     } else {
-      previewContent = '<div class="card-waiting"><span class="card-phone-glyph">▯</span><strong>等待设备连接</strong></div>';
+      previewContent = '<button type="button" class="view-card-action connect-card-action" data-action="connect"><span>↻</span><strong>连接</strong></button>';
     }
-    element.innerHTML = `<div class="card-topline"><div class="card-title-wrap"><div class="card-name">${esc(title)}</div><div class="card-address">${esc(device.endpoint || device.pairingEndpoint || device.serial || '')}</div></div><span class="card-state">${device.paired ? '<i class="green-dot"></i>' : ''}${connectedText}</span></div><div class="card-preview" data-preview="${index}">${previewContent}<span class="card-preview-note">${device.paired ? 'ANDROID DEVICE' : 'WIRELESS DEBUGGING'}</span></div>`;
+    element.innerHTML = `<div class="card-topline"><div class="card-title-wrap"><div class="card-name">${esc(title)}</div><div class="card-address">${esc(device.endpoint || device.pairingEndpoint || device.serial || '')}</div></div><span class="card-state">${device.paired ? '<i class="green-dot"></i>' : ''}${connectedText}</span></div><div class="card-preview" data-preview="${index}">${previewContent}</div>`;
+    const preview = element.querySelector(`[data-preview="${index}"]`);
+    if (session?.viewer) {
+      session.cardState = element.querySelector('.card-state');
+      session.cardState.textContent = session.lastError ? '投屏异常' : session.videoReady ? '实时投屏' : '连接中';
+      preview.replaceChildren(session.viewer);
+    }
     const object = new CSS3DObject(element);
     object.userData = {index, card: device};
     carouselScene.add(object);
     carouselObjects.push(object);
     element.addEventListener('click', event => {
-      if (carouselMoved) return;
+      if (carouselMoved) {
+        carouselMoved = false;
+        return;
+      }
       const action = event.target.closest('[data-action]')?.dataset.action;
       if (action === 'pair') {
         event.stopPropagation();
@@ -375,18 +513,14 @@ function renderDevices() {
         selectCenter(index, true);
         return;
       }
+      if (action === 'connect') {
+        event.stopPropagation();
+        connectPairedDevice(device, event.target.closest('[data-action="connect"]'));
+        return;
+      }
       selectCenter(index, false);
     });
   });
-  if (active) {
-    const previewIndex = knownDevices.findIndex(device => device.serial === active.serial);
-    const preview = carouselObjects[previewIndex]?.element.querySelector(`[data-preview="${previewIndex}"]`);
-    if (preview) {
-      screenStage.classList.remove('hidden');
-      preview.replaceChildren(screenStage);
-      updateStreamingCardAspect();
-    }
-  }
   if (knownDevices[centerIndex]?.paired) {
     deviceDock.classList.remove('hidden');
     deviceDock.classList.remove('empty-dock');
@@ -403,74 +537,116 @@ function layoutCarousel() {
   if (!carouselObjects.length) { carouselRenderer.render(carouselScene, carouselCamera); return; }
   const width = galleryViewport.clientWidth;
   const height = galleryViewport.clientHeight;
-  const viewportRect = galleryViewport.getBoundingClientRect();
-  const dockRect = deviceDock.getBoundingClientRect();
-  const availableBottom = dockRect.height ? Math.min(viewportRect.bottom, dockRect.top) : viewportRect.bottom;
-  const availableHeight = Math.max(1, availableBottom - viewportRect.top);
-  const cardHeight = Math.round(availableHeight * 0.7);
+  const cardHeight = Math.round(height * 0.7);
+  const galleryBounds = galleryViewport.getBoundingClientRect();
+  const dockTop = deviceDock.classList.contains('hidden')
+    ? height
+    : Math.max(0, Math.min(height, deviceDock.getBoundingClientRect().top - galleryBounds.top));
+  const verticalOffset = (height - dockTop) / 2;
   carouselRenderer.setSize(width, height);
   carouselCamera.aspect = width / Math.max(1, height);
   const verticalFOV = THREE.MathUtils.degToRad(carouselCamera.fov);
   carouselCamera.position.z = height / (2 * Math.tan(verticalFOV / 2));
   carouselCamera.updateProjectionMatrix();
-  const spread = Math.min(width < 640 ? 290 : 400, Math.max(230, width * 0.3));
+  const spread = carouselSpread(width);
   carouselObjects.forEach((object, index) => {
     const offset = index - centerIndex + carouselDragOffset;
     const magnitude = Math.abs(offset);
+    const session = sessions.get(object.userData.card.serial);
+    const aspectRatio = session?.videoAspectRatio || 1080 / 2400;
+    const cardWidth = Math.max(120, cardHeight * aspectRatio);
     object.element.style.height = `${cardHeight}px`;
-    if (object.element.classList.contains('streaming-card') && video.videoWidth && video.videoHeight) {
-      const maximum = width * (width < 640 ? 0.88 : 0.72);
-      object.element.style.width = `${Math.max(120, Math.min(maximum, cardHeight * video.videoWidth / video.videoHeight))}px`;
-    } else {
-      object.element.style.width = `${Math.round(cardHeight * 420 / 620)}px`;
-    }
+    object.element.style.width = `${Math.round(cardWidth)}px`;
     // At the center rotation is exactly zero; every card turns continuously
     // with the drag and side cards face inward toward the center.
     object.rotation.set(0, -Math.atan(offset * 1.2), 0);
-    const scale = magnitude === 0 ? 1 : magnitude === 1 ? 0.9 : Math.max(0.66, 0.82 - (magnitude - 2) * 0.07);
+    const scale = magnitude <= 1
+      ? 1 - magnitude * 0.1
+      : magnitude <= 2
+        ? 0.9 - (magnitude - 1) * 0.08
+        : Math.max(0.66, 0.82 - (magnitude - 2) * 0.07);
     object.scale.setScalar(scale);
-    object.position.set(offset * spread, 0, -magnitude * 36);
+    object.position.set(offset * spread, verticalOffset, -magnitude * 36);
     object.element.classList.toggle('center-card', index === centerIndex);
     object.element.style.pointerEvents = magnitude <= 2 ? 'auto' : 'none';
   });
   carouselRenderer.render(carouselScene, carouselCamera);
-  const centerObject = carouselObjects[centerIndex];
-  const centerHeight = centerObject?.element.getBoundingClientRect().height || 0;
-  const targetBottom = viewportRect.top + (availableBottom - viewportRect.top + centerHeight) / 2;
-  let corrected = false;
-  carouselObjects.forEach(object => {
-    const rect = object.element.getBoundingClientRect();
-    if (!rect.height) return;
-    const perspectiveScale = carouselCamera.position.z / (carouselCamera.position.z - object.position.z);
-    const correction = (rect.bottom - targetBottom) / perspectiveScale;
-    if (Math.abs(correction) > 0.1) {
-      object.position.y += correction;
-      corrected = true;
+}
+
+function carouselSpread(width = galleryViewport.clientWidth) {
+  const centerWidth = carouselObjects[centerIndex]?.element.offsetWidth || 0;
+  const baseSpread = Math.min(width < 640 ? 290 : 400, Math.max(230, width * 0.3));
+  return Math.max(baseSpread, Math.min(width * 0.8, centerWidth * 0.72));
+}
+
+function commitCenter(index, view = false) {
+  const next = knownDevices[index];
+  if (!next) return;
+  centerIndex = index;
+  carouselDragOffset = 0;
+  centerKey = next.serial || next.endpoint || next.pairingEndpoint;
+  active = sessions.get(next.serial) || null;
+  layoutCarousel();
+  if (next.paired) {
+    deviceDock.classList.remove('hidden', 'empty-dock');
+    setDockDevice(next);
+  } else {
+    deviceDock.classList.remove('hidden');
+    deviceDock.classList.add('empty-dock');
+    currentName.textContent = '未配对设备';
+  }
+  if (view && next.serial && ['device','streaming'].includes(next.state)) startViewer(next.serial, {select: false});
+}
+
+function animateCenter(index, view = false) {
+  index = Math.max(0, Math.min(knownDevices.length - 1, index));
+  if (!knownDevices[index]) return;
+  if (carouselAnimationFrame) cancelAnimationFrame(carouselAnimationFrame);
+  const startOffset = carouselDragOffset;
+  const targetOffset = centerIndex - index;
+  const distance = Math.abs(targetOffset - startOffset);
+  if (distance < 0.001) {
+    carouselAnimationFrame = 0;
+    commitCenter(index, view);
+    return;
+  }
+  const startedAt = performance.now();
+  const duration = Math.min(650, 280 + distance * 100);
+  const frame = now => {
+    const progress = Math.min(1, (now - startedAt) / duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    carouselDragOffset = startOffset + (targetOffset - startOffset) * eased;
+    layoutCarousel();
+    if (progress < 1) {
+      carouselAnimationFrame = requestAnimationFrame(frame);
+      return;
     }
-  });
-  if (corrected) carouselRenderer.render(carouselScene, carouselCamera);
+    carouselAnimationFrame = 0;
+    commitCenter(index, view);
+  };
+  carouselAnimationFrame = requestAnimationFrame(frame);
 }
 
 function selectCenter(index, view) {
   if (index < 0 || index >= knownDevices.length) return;
-  const next = knownDevices[index];
-  const changed = centerKey !== (next.serial || next.endpoint || next.pairingEndpoint);
-  centerIndex = index;
-  carouselDragOffset = 0;
-  centerKey = next.serial || next.endpoint || next.pairingEndpoint;
-  if (changed && active && active.serial !== next.serial) stopViewer();
-  renderDevices();
-  if (next.paired) {
-    deviceDock.classList.remove('hidden');
-    setDockDevice(next);
-  }
-  if (view && next.serial && ['device','streaming'].includes(next.state)) startViewer(next.serial);
+  animateCenter(index, view);
 }
 
 async function setDockDevice(device) {
   currentName.textContent = device.model || device.name || device.serial || device.endpoint || 'Android 手机';
+  for (const id of ['status-cpu','status-memory','status-battery','status-wifi','status-mobile','status-sim','status-latency']) {
+    setStatusValue(id, device.serial ? '读取中' : '不可用');
+  }
   setSettingsStatus(device.serial ? '正在读取设备参数' : '等待设备连接');
   saveSettingsButton.disabled = !device.serial;
+  const selectedSession = sessions.get(device.serial);
+  document.querySelector('#stop-button').classList.toggle('hidden', !selectedSession);
+  streamBadge.className = 'stream-badge';
+  streamBadge.innerHTML = selectedSession
+    ? `<span class="green-dot"></span>${selectedSession.videoReady ? '实时投屏' : '连接中'}`
+    : '<i class="green-dot"></i>未投屏';
+  resolutionNode.textContent = selectedSession?.videoResolution || '等待视频流';
+  setControlStatus(selectedSession?.controlReady ? '可操作' : selectedSession ? '控制通道连接中' : '先启动所选设备投屏', selectedSession?.controlReady ? 'ready' : '');
   if (!device.serial || !['device','streaming'].includes(device.state)) {
     for (const id of ['status-cpu','status-memory','status-battery','status-wifi','status-mobile','status-sim','status-latency']) setStatusValue(id, '不可用');
     return;
@@ -479,7 +655,7 @@ async function setDockDevice(device) {
     await loadDeviceSettings(device.serial);
     await refreshTelemetry(device.serial);
   } catch (error) {
-    setSettingsStatus(error.message, true);
+    if (selectedSerial() === device.serial) setSettingsStatus(error.message, true);
   } finally {
     requestAnimationFrame(layoutCarousel);
   }
@@ -491,12 +667,13 @@ function selectedSerial() {
 }
 
 async function refreshTelemetry(serial = selectedSerial()) {
-  if (!serial || telemetryBusy || knownDevices[centerIndex]?.serial !== serial) return;
-  telemetryBusy = true;
+  if (!serial || knownDevices[centerIndex]?.serial !== serial) return;
+  const request = ++telemetryRequest;
   try {
     const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/status`, {cache:'no-store'});
     const status = await response.json();
     if (!response.ok) throw new Error(status.error || '读取手机状态失败');
+    if (request !== telemetryRequest || selectedSerial() !== serial) return;
     setStatusValue('status-cpu', status.cpuPercent == null ? '不可用' : `${status.cpuPercent}%`);
     setStatusValue('status-memory', status.memoryPercent == null ? '不可用' : `${status.memoryPercent}%`);
     setStatusValue('status-battery', status.batteryPercent == null ? '不可用' : `${status.batteryPercent}%${status.charging ? ' · 充电' : ''}`);
@@ -504,12 +681,14 @@ async function refreshTelemetry(serial = selectedSerial()) {
     setStatusValue('status-mobile', status.mobileData || '不可用');
     setStatusValue('status-sim', status.sim || '不可用');
     const latency = await readWebRTCLatency(serial);
+    if (request !== telemetryRequest || selectedSerial() !== serial) return;
     setStatusValue('status-latency', latency == null ? '未投屏' : `${latency} ms RTT`);
   } catch (error) {
+    if (request !== telemetryRequest || selectedSerial() !== serial) return;
     for (const id of ['status-cpu','status-memory','status-battery','status-wifi','status-mobile','status-sim']) setStatusValue(id, '不可用');
     setStatusValue('status-latency', active?.serial === serial ? '读取失败' : '未投屏');
   } finally {
-    telemetryBusy = false;
+    if (request === telemetryRequest) telemetryRequest = 0;
   }
 }
 
@@ -697,41 +876,119 @@ async function scanDevices() {
   isScanning = true;
   scanButton.disabled = true;
   serviceNode.textContent = '正在扫描 Android 无线调试设备…';
+  let progress = 4;
+  const setProgress = (value, message) => {
+    progress = Math.max(progress, Math.min(100, value));
+    scanProgress.style.width = `${progress}%`;
+    scanPercent.textContent = `${Math.round(progress)}%`;
+    if (message) scanStage.textContent = message;
+  };
+  setProgress(4, '正在初始化局域网发现…');
+  if (!scanDialog.open) scanDialog.showModal();
+  const progressTimer = setInterval(() => {
+    if (progress < 24) setProgress(progress + 4, '正在查询 Android 配对服务…');
+    else if (progress < 52) setProgress(progress + 3, '正在查询无线调试连接服务…');
+    else if (progress < 78) setProgress(progress + 2, '正在等待局域网设备响应…');
+    else if (progress < 92) setProgress(progress + 1, '正在合并已配对与新设备…');
+  }, 180);
   try {
     const response = await fetch('/api/scan', {method:'POST', cache:'no-store'});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '局域网扫描失败');
     knownDevices = payload.devices || [];
+    const selectedIndex = centerKey ? knownDevices.findIndex(item => item.serial === centerKey || item.endpoint === centerKey || item.pairingEndpoint === centerKey) : -1;
     const activeIndex = active ? knownDevices.findIndex(item => item.serial === active.serial) : -1;
-    centerIndex = activeIndex >= 0 ? activeIndex : Math.max(0, knownDevices.findIndex(item => item.paired));
+    centerIndex = selectedIndex >= 0 ? selectedIndex : activeIndex >= 0 ? activeIndex : Math.max(0, knownDevices.findIndex(item => item.paired));
     centerKey = knownDevices[centerIndex]?.serial || knownDevices[centerIndex]?.endpoint || knownDevices[centerIndex]?.pairingEndpoint || '';
     renderDevices();
+    if ((payload.pairingServices || 0) > 0) {
+      setProgress(100, `扫描完成，发现 ${payload.pairingServices} 台可配对设备`);
+    } else {
+      setProgress(100, '未发现可配对服务，请在手机上打开配对码页面后重试');
+    }
     serviceNode.textContent = `扫描完成 · 发现 ${knownDevices.length} 台设备`;
+    await delay((payload.pairingServices || 0) > 0 ? 650 : 1800);
   } catch (error) {
+    setProgress(100, error.message || '局域网扫描失败');
     serviceNode.textContent = error.message;
+    await delay(1800);
   } finally {
+    clearInterval(progressTimer);
+    if (scanDialog.open) scanDialog.close();
     scanButton.disabled = false;
     isScanning = false;
   }
 }
 
 function openPairDialog(device) {
-  pairingEndpoint = device.pairingEndpoint;
+  pairingEndpoint = device.pairingEndpoint || '';
+  pairingAddress = endpointLabel(device.pairingEndpoint || device.endpoint);
+  manualConnectEndpoint = '';
   pairCode.value = '';
   pairError.textContent = '';
-  pairDeviceHint.textContent = `正在配对 ${device.name || endpointLabel(device.pairingEndpoint)}。请在手机无线调试页面开启配对码并输入。`;
+  pairDeviceHint.textContent = pairingEndpoint
+    ? `正在配对 ${device.name || pairingAddress}。请输入手机显示的配对码。`
+    : `已发现 ${device.name || pairingAddress}。请先在手机无线调试页面打开“使用配对码配对设备”，保持弹窗开启，再输入配对码。`;
   pairDialog.showModal();
   pairCode.focus();
+}
+
+function validIPAddress(value) {
+  if (value.includes(':')) {
+    try { return new URL(`http://[${value}]/`).hostname.length > 2; }
+    catch { return false; }
+  }
+  const octets = value.split('.');
+  return octets.length === 4 && octets.every(octet => /^\d{1,3}$/.test(octet) && Number(octet) <= 255);
+}
+
+function endpointForIP(ip, port) {
+  return `${ip.includes(':') ? `[${ip}]` : ip}:${port}`;
+}
+
+async function connectPairedDevice(device, button) {
+  if (!device?.paired || !device.endpoint || !button || button.disabled) return;
+  button.disabled = true;
+  button.innerHTML = '<span>…</span><strong>连接中</strong>';
+  button.title = '';
+  try {
+    const response = await fetch('/api/connect', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({endpoint:device.endpoint})
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '连接设备失败');
+    knownDevices = payload.devices || [];
+    centerIndex = Math.max(0, knownDevices.findIndex(item => item.endpoint === payload.endpoint || item.serial === payload.endpoint));
+    centerKey = knownDevices[centerIndex]?.serial || knownDevices[centerIndex]?.endpoint || '';
+    renderDevices();
+    serviceNode.textContent = `已连接 ${device.name || device.address || payload.endpoint}`;
+    setControlStatus('设备已连接', 'ready');
+  } catch (error) {
+    button.disabled = false;
+    button.innerHTML = '<span>↻</span><strong>重试连接</strong>';
+    button.title = error.message;
+    setControlStatus(error.message, 'error');
+  }
 }
 
 function endpointLabel(endpoint='') { return endpoint.split(':')[0] || 'Android 设备'; }
 
 galleryViewport.addEventListener('pointerdown', event => {
-  if (event.target.closest('button,input,select,.streaming-card')) return;
+  if (event.target.closest('button,input,select,.streaming-card')) {
+    carouselMoved = false;
+    return;
+  }
   carouselDragging = true;
+  if (carouselAnimationFrame) {
+    cancelAnimationFrame(carouselAnimationFrame);
+    carouselAnimationFrame = 0;
+  }
   carouselMoved = false;
   carouselStartX = event.clientX;
   carouselStartIndex = centerIndex;
+  carouselStartOffset = carouselDragOffset;
   galleryViewport.classList.add('dragging');
   galleryViewport.setPointerCapture(event.pointerId);
 });
@@ -740,7 +997,7 @@ galleryViewport.addEventListener('pointermove', event => {
   if (!carouselDragging) return;
   const delta = event.clientX - carouselStartX;
   if (Math.abs(delta) > 7) carouselMoved = true;
-  carouselDragOffset = delta / Math.min(galleryViewport.clientWidth < 640 ? 290 : 400, Math.max(230, galleryViewport.clientWidth * 0.3));
+  carouselDragOffset = carouselStartOffset + delta / carouselSpread();
   layoutCarousel();
 });
 
@@ -748,21 +1005,11 @@ function finishCarouselDrag(event) {
   if (!carouselDragging) return;
   carouselDragging = false;
   galleryViewport.classList.remove('dragging');
-  const delta = event.clientX - carouselStartX;
   if (carouselMoved && knownDevices.length) {
-    const spread = Math.min(galleryViewport.clientWidth < 640 ? 290 : 400, Math.max(230, galleryViewport.clientWidth * 0.3));
-    centerIndex = Math.max(0, Math.min(knownDevices.length - 1, carouselStartIndex - Math.round(delta / spread)));
-    const device = knownDevices[centerIndex];
-    centerKey = device?.serial || device?.endpoint || device?.pairingEndpoint || '';
-    carouselDragOffset = 0;
-    renderDevices();
-    if (device?.paired) {
-      deviceDock.classList.remove('hidden');
-      setDockDevice(device);
-    } else deviceDock.classList.add('hidden');
+    const nextIndex = Math.max(0, Math.min(knownDevices.length - 1, Math.round(centerIndex - carouselDragOffset)));
+    animateCenter(nextIndex, false);
   } else {
-    carouselDragOffset = 0;
-    layoutCarousel();
+    animateCenter(carouselStartIndex, false);
   }
   if (galleryViewport.hasPointerCapture(event.pointerId)) galleryViewport.releasePointerCapture(event.pointerId);
 }
@@ -770,15 +1017,17 @@ function finishCarouselDrag(event) {
 galleryViewport.addEventListener('pointerup', finishCarouselDrag);
 galleryViewport.addEventListener('pointercancel', finishCarouselDrag);
 galleryViewport.addEventListener('wheel', event => {
-  if (Math.abs(event.deltaX) > Math.abs(event.deltaY) || event.shiftKey) {
-    event.preventDefault();
-    const delta = event.shiftKey ? event.deltaY : event.deltaX;
-    if (Math.abs(delta) > 12) {
-      const nextIndex = Math.max(0, Math.min(knownDevices.length - 1, centerIndex + Math.sign(delta)));
-      if (nextIndex !== centerIndex) selectCenter(nextIndex, false);
-    }
-  }
-}, {passive:false});
+  if (event.altKey) return;
+  const delta = event.shiftKey || Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+    ? event.deltaY
+    : event.deltaX;
+  if (Math.abs(delta) <= 12 || !knownDevices.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (carouselAnimationFrame) return;
+  const nextIndex = Math.max(0, Math.min(knownDevices.length - 1, centerIndex + Math.sign(delta)));
+  if (nextIndex !== centerIndex) selectCenter(nextIndex, false);
+}, {capture:true, passive:false});
 
 galleryViewport.addEventListener('keydown', event => {
   if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
@@ -788,6 +1037,72 @@ galleryViewport.addEventListener('keydown', event => {
 
 galleryViewport.tabIndex = 0;
 scanButton.addEventListener('click', scanDevices);
+addDeviceButton.addEventListener('click', () => {
+  addDeviceForm.reset();
+  addDeviceError.textContent = '';
+  addDeviceDialog.showModal();
+  addDeviceForm.elements.ip.focus();
+});
+addDeviceForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const ip = addDeviceForm.elements.ip.value.trim().replace(/^\[|\]$/g, '');
+  const connectPort = Number(addDeviceForm.elements.connectPort.value);
+  const pairingPort = Number(addDeviceForm.elements.pairingPort.value);
+  if (!validIPAddress(ip)) {
+    addDeviceError.textContent = '请输入有效的设备 IP 地址';
+    return;
+  }
+  if (![connectPort, pairingPort].every(port => Number.isInteger(port) && port >= 1 && port <= 65535)) {
+    addDeviceError.textContent = '连接端口和配对端口必须是 1 到 65535 之间的整数';
+    return;
+  }
+  manualConnectEndpoint = endpointForIP(ip, connectPort);
+  pairingEndpoint = endpointForIP(ip, pairingPort);
+  pairingAddress = ip;
+  pairCode.value = '';
+  pairError.textContent = '';
+  pairDeviceHint.textContent = `设备 ${ip}：将使用配对端口 ${pairingPort} 配对，成功后连接端口 ${connectPort}。请输入手机显示的配对码。`;
+  addDeviceDialog.close();
+  pairDialog.showModal();
+  pairCode.focus();
+});
+addDeviceConnectButton.addEventListener('click', async () => {
+  const ip = addDeviceForm.elements.ip.value.trim().replace(/^\[|\]$/g, '');
+  const connectPort = Number(addDeviceForm.elements.connectPort.value);
+  if (!validIPAddress(ip)) {
+    addDeviceError.textContent = '请输入有效的设备 IP 地址';
+    return;
+  }
+  if (!Number.isInteger(connectPort) || connectPort < 1 || connectPort > 65535) {
+    addDeviceError.textContent = '请输入 1 到 65535 之间的连接端口';
+    return;
+  }
+  addDeviceConnectButton.disabled = true;
+  addDeviceConnectButton.textContent = '正在连接…';
+  addDeviceError.textContent = '';
+  const endpoint = endpointForIP(ip, connectPort);
+  try {
+    const response = await fetch('/api/connect', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({endpoint,address:ip})
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '连接设备失败');
+    knownDevices = payload.devices || [];
+    centerIndex = Math.max(0, knownDevices.findIndex(item => item.endpoint === payload.endpoint || item.serial === payload.endpoint));
+    centerKey = knownDevices[centerIndex]?.serial || knownDevices[centerIndex]?.endpoint || '';
+    addDeviceDialog.close();
+    renderDevices();
+    serviceNode.textContent = '已连接并保存已配对设备';
+    setControlStatus('设备已连接并保存', 'ready');
+  } catch (error) {
+    addDeviceError.textContent = error.message;
+  } finally {
+    addDeviceConnectButton.disabled = false;
+    addDeviceConnectButton.textContent = '已配对，连接并保存';
+  }
+});
 window.addEventListener('resize', layoutCarousel);
 
 document.querySelectorAll('[data-intent]').forEach(button => button.addEventListener('click', () => openSystemIntent(button.dataset.intent)));
@@ -849,11 +1164,12 @@ document.querySelector('#email-test').addEventListener('click', async () => {
   } catch (error) { status.textContent = error.message; }
 });
 setInterval(() => refreshTelemetry(), 5000);
+setInterval(() => refreshDevices(), 4000);
 
 pairForm.addEventListener('submit', async event => {
   if (event.submitter?.value === 'cancel') return;
   event.preventDefault();
-  if (!pairingEndpoint) { pairError.textContent = '扫描不到配对服务，请重新扫描'; return; }
+  if (!pairingEndpoint && !pairingAddress) { pairError.textContent = '请先输入设备 IP 和配对端口'; return; }
   const code = pairCode.value.trim();
   if (!/^\d{4,12}$/.test(code)) { pairError.textContent = '请输入手机上显示的数字配对码'; return; }
   const submit = document.querySelector('#pair-submit');
@@ -861,7 +1177,9 @@ pairForm.addEventListener('submit', async event => {
   submit.textContent = '正在配对…';
   pairError.textContent = '';
   try {
-    const response = await fetch('/api/pair', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:pairingEndpoint,code})});
+    const request = {endpoint:pairingEndpoint,address:pairingAddress,code};
+    if (manualConnectEndpoint) request.connectEndpoint = manualConnectEndpoint;
+    const response = await fetch('/api/pair', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '配对失败');
     knownDevices = payload.devices || [];
@@ -871,7 +1189,7 @@ pairForm.addEventListener('submit', async event => {
     renderDevices();
     serviceNode.textContent = '配对成功 · 已保存到容器并自动连接';
   } catch (error) {
-    pairError.textContent = error.message;
+    pairError.textContent = /配对失败|连接失败|配对已成功/.test(error.message) ? error.message : `配对失败，请检查后重试：${error.message}`;
   } finally {
     submit.disabled = false;
     submit.textContent = '开始配对';
@@ -894,37 +1212,30 @@ async function waitForIceGathering(pc) {
   });
 }
 
-async function startViewer(serial) {
-  if (active) await stopViewer();
+async function startViewer(serial, {select = true} = {}) {
   const device = knownDevices.find(item => item.serial === serial);
   if (!device) return;
-  centerIndex = knownDevices.indexOf(device);
-  centerKey = device.serial;
-  carouselDragOffset = 0;
-  layoutCarousel();
-  currentName.textContent = device.model || device.product || serial;
-  deviceDock.classList.remove('hidden');
-  document.querySelector('#stop-button').classList.remove('hidden');
-  const deviceIndex = knownDevices.findIndex(item => item.serial === serial);
-  const preview = carouselObjects[deviceIndex]?.element.querySelector(`[data-preview="${deviceIndex}"]`);
-  if (preview) {
-    preview.closest('.device-card')?.classList.add('streaming-card');
-    screenStage.classList.remove('hidden');
-    preview.replaceChildren(screenStage);
+  if (sessions.has(serial) || startingSessions.has(serial)) {
+    const index = knownDevices.indexOf(device);
+    if (select && index !== centerIndex) selectCenter(index, false);
+    return;
   }
-  overlay.className = 'video-overlay';
-  overlayMessage.textContent = '正在连接手机并启动实时画面…';
-  streamBadge.className = 'stream-badge';
-  streamBadge.innerHTML = '<span class="green-dot"></span>连接中';
-  resolutionNode.textContent = '等待视频流';
-  video.srcObject = null;
-  resetVideoLayout();
+  if (select) {
+    centerIndex = knownDevices.indexOf(device);
+    centerKey = device.serial;
+    active = sessions.get(device.serial) || null;
+    carouselDragOffset = 0;
+  }
+  startingSessions.add(serial);
+  deviceDock.classList.remove('hidden');
+  deviceDock.classList.remove('empty-dock');
   try {
     const settings = await loadDeviceSettings(serial);
     logInfo('已读取容器中的设备画质设置', {serial, ...settings});
   } catch (error) {
     logError('读取设备画质设置失败', {serial}, error);
-    showVideoError(error.message);
+    if (selectedSerial() === serial) setControlStatus(error.message, 'error');
+    startingSessions.delete(serial);
     return;
   }
   logInfo('开始建立投屏会话', {serial, ...browserDiagnostics()});
@@ -932,7 +1243,8 @@ async function startViewer(serial) {
   if (typeof PeerConnection !== 'function') {
     const reason = `当前浏览器环境没有提供可用的 WebRTC 接口（RTCPeerConnection 类型：${typeof window.RTCPeerConnection}）。请确认 Edge 处于普通模式而非 IE 模式，并检查扩展或企业策略。`;
     logError('浏览器未提供可构造的 RTCPeerConnection', browserDiagnostics());
-    showVideoError(reason);
+    if (selectedSerial() === serial) setControlStatus(reason, 'error');
+    startingSessions.delete(serial);
     return;
   }
   let pc;
@@ -940,44 +1252,50 @@ async function startViewer(serial) {
     pc = new PeerConnection({bundlePolicy: 'max-bundle'});
   } catch (error) {
     logError('创建 RTCPeerConnection 失败', browserDiagnostics(), error);
-    showVideoError(`浏览器无法创建 WebRTC 连接：${error.message}`);
+    if (selectedSerial() === serial) setControlStatus(`浏览器无法创建 WebRTC 连接：${error.message}`, 'error');
+    startingSessions.delete(serial);
     return;
   }
   const control = pc.createDataChannel('control', {ordered: true});
-  const session = {serial, pc, control, controlReady: false, id: null, monitor: null, connectTimeout: null};
-  active = session;
+  const session = {serial, pc, control, controlReady: false, id: null, monitor: null, connectTimeout: null, videoReady: false};
+  createSessionViewer(session);
+  sessions.set(serial, session);
+  startingSessions.delete(serial);
   renderDevices();
-  setControlStatus('控制通道连接中');
+  if (active === session) setControlStatus('控制通道连接中');
   setupControlChannel(session);
   logInfo('RTCPeerConnection 已创建', {serial, connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState});
   pc.addTransceiver('video', {direction: 'recvonly'});
   pc.ontrack = event => {
     logInfo('收到远端视频轨道', {serial, kind: event.track.kind, trackId: event.track.id, streamCount: event.streams.length});
-    video.srcObject = event.streams[0] || new MediaStream([event.track]);
-    video.play().catch(() => {});
-    video.onloadedmetadata = updateVideoLayout;
-    video.onloadeddata = () => {
-      overlay.classList.add('ready');
+    session.video.srcObject = event.streams[0] || new MediaStream([event.track]);
+    session.video.play().catch(() => {});
+    session.video.onloadedmetadata = () => updateVideoLayout(session);
+    session.video.onloadeddata = () => {
+      session.videoReady = true;
+      session.overlay.classList.add('ready');
       if (session.connectTimeout) clearTimeout(session.connectTimeout);
-      streamBadge.innerHTML = '<span class="green-dot"></span>实时投屏';
-      updateVideoLayout();
-      logInfo('视频首帧已显示', {serial, width: video.videoWidth, height: video.videoHeight});
+      if (session.cardState) session.cardState.textContent = '实时投屏';
+      if (active === session) {
+        streamBadge.innerHTML = '<span class="green-dot"></span>实时投屏';
+        resolutionNode.textContent = `${session.video.videoWidth} × ${session.video.videoHeight}`;
+      }
+      updateVideoLayout(session);
+      logInfo('视频首帧已显示', {serial, width: session.video.videoWidth, height: session.video.videoHeight});
     };
   };
   pc.onconnectionstatechange = () => {
-    if (active !== session) return;
     logInfo('Peer 连接状态变化', {serial, state: pc.connectionState, iceState: pc.iceConnectionState});
     if (pc.connectionState === 'connected' && session.connectTimeout) {
       clearTimeout(session.connectTimeout);
       session.connectTimeout = null;
     }
-    if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') showVideoError('WebRTC 连接中断，请检查局域网 UDP 端口');
+    if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') showVideoError(session, 'WebRTC 连接中断，请检查局域网 UDP 端口');
   };
   pc.oniceconnectionstatechange = () => {
-    if (active !== session) return;
     logInfo('ICE 连接状态变化', {serial, state: pc.iceConnectionState, connectionState: pc.connectionState});
     if (pc.iceConnectionState === 'failed') {
-      showVideoError(`ICE 媒体连接失败（${pc.iceConnectionState}）。请确认 ICE 地址对浏览器可达，并检查 UDP 40000–40100 端口。`);
+      showVideoError(session, `ICE 媒体连接失败（${pc.iceConnectionState}）。请确认 ICE 地址对浏览器可达，并检查 UDP 40000–40100 端口。`);
     }
   };
 
@@ -1001,21 +1319,21 @@ async function startViewer(serial) {
     await pc.setRemoteDescription(JSON.parse(payload.answer));
     logInfo('WebRTC answer 已应用', {serial, sessionId: session.id});
     session.connectTimeout = setTimeout(() => {
-      if (active === session && !video.videoWidth) {
-        showVideoError(`等待 WebRTC 媒体连接超时（ICE：${pc.iceConnectionState}，Peer：${pc.connectionState}）。`);
+      if (sessions.get(serial) === session && !session.video.videoWidth) {
+        showVideoError(session, `等待 WebRTC 媒体连接超时（ICE：${pc.iceConnectionState}，Peer：${pc.connectionState}）。`);
       }
     }, 20000);
     session.monitor = setInterval(() => checkSession(session), 1000);
   } catch (error) {
     logError('投屏启动流程失败', {serial, sessionId: session.id, connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState}, error);
-    if (active === session) showVideoError(error.message);
+    showVideoError(session, error.message);
     if (session.id) fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {method: 'DELETE'}).catch(() => {});
     pc.close();
   }
 }
 
 async function checkSession(session) {
-  if (active !== session || !session.id) return;
+  if (sessions.get(session.serial) !== session || !session.id) return;
   try {
     const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {cache: 'no-store'});
     if (!response.ok) throw new Error('投屏会话已结束');
@@ -1026,148 +1344,155 @@ async function checkSession(session) {
       session.lastServerState = stateKey;
     }
     session.lastPollError = '';
-    if (state.status === 'error') showVideoError(state.message || '手机无法输出视频流');
-    else if (state.iceState === 'failed' || state.peerState === 'failed') showVideoError(`服务端媒体连接失败（ICE：${state.iceState}，Peer：${state.peerState}）。`);
-    else if (state.status === 'streaming' && overlay.classList.contains('failed') === false) {
-      streamBadge.innerHTML = '<span class="green-dot"></span>实时投屏';
-    }
+    if (state.status === 'error') showVideoError(session, state.message || '手机无法输出视频流');
+    else if (state.iceState === 'failed' || state.peerState === 'failed') showVideoError(session, `服务端媒体连接失败（ICE：${state.iceState}，Peer：${state.peerState}）。`);
+    else if (state.status === 'streaming' && !session.lastError && !session.videoReady && session.cardState) session.cardState.textContent = '等待首帧';
   } catch (error) {
     if (session.lastPollError !== error.message) {
       logError('查询投屏会话状态失败', {serial: session.serial, sessionId: session.id}, error);
       session.lastPollError = error.message;
     }
-    showVideoError(error.message);
+    showVideoError(session, error.message);
   }
 }
 
-function showVideoError(message) {
-  if (active && active.lastError !== message) {
+function showVideoError(session, message) {
+  if (session.lastError !== message) {
     logError('投屏错误', {
-      serial: active.serial,
-      sessionId: active.id,
+      serial: session.serial,
+      sessionId: session.id,
       message,
-      connectionState: active.pc.connectionState,
-      iceConnectionState: active.pc.iceConnectionState,
+      connectionState: session.pc.connectionState,
+      iceConnectionState: session.pc.iceConnectionState,
       ...browserDiagnostics()
     });
-    active.lastError = message;
+    session.lastError = message;
   }
-  if (active?.connectTimeout) {
-    clearTimeout(active.connectTimeout);
-    active.connectTimeout = null;
+  if (session.connectTimeout) {
+    clearTimeout(session.connectTimeout);
+    session.connectTimeout = null;
   }
-  overlay.className = 'video-overlay failed';
-  overlayMessage.textContent = message;
-  streamBadge.className = 'stream-badge error';
-  streamBadge.innerHTML = '<span class="green-dot"></span>投屏异常';
+  session.overlay.className = 'session-overlay failed';
+  session.overlay.querySelector('.session-message').textContent = message;
+  if (session.cardState) session.cardState.textContent = '投屏异常';
+  if (active === session) {
+    streamBadge.className = 'stream-badge error';
+    streamBadge.innerHTML = '<span class="green-dot"></span>投屏异常';
+    setControlStatus('投屏异常', 'error');
+  }
 }
 
-async function stopViewer() {
-  const session = active;
-  active = null;
+async function stopViewer(serial = active?.serial) {
+  const session = sessions.get(serial);
   if (!session) return;
+  sessions.delete(serial);
+  if (active === session) active = null;
   if (session.monitor) clearInterval(session.monitor);
   if (session.connectTimeout) clearTimeout(session.connectTimeout);
   session.pc.close();
   if (session.id) {
     try { await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {method: 'DELETE'}); } catch (_) {}
   }
-  video.srcObject = null;
+  session.video.srcObject = null;
+  session.viewer.remove();
   activePointers.clear();
-  setControlStatus('控制通道已关闭');
-  resetVideoLayout();
-  screenStage.classList.add('hidden');
-  document.querySelector('#stop-button').classList.add('hidden');
-  streamBadge.className = 'stream-badge';
-  streamBadge.innerHTML = '<i class="green-dot"></i>未投屏';
-  overlay.className = 'video-overlay';
-  overlayMessage.textContent = '正在连接手机并启动实时画面…';
-  resolutionNode.textContent = '等待视频流';
+  if (!active) {
+    setControlStatus('控制通道已关闭');
+    streamBadge.className = 'stream-badge';
+    streamBadge.innerHTML = '<i class="green-dot"></i>未投屏';
+    resolutionNode.textContent = '等待视频流';
+  }
   renderDevices();
 }
 
 const activePointers = new Set();
 
-screenStage.addEventListener('pointerdown', event => {
-  event.stopPropagation();
-  if (!active?.controlReady || !video.videoWidth) return;
-  screenStage.focus({preventScroll: true});
-  if (event.pointerType === 'mouse' && event.button === 2) {
+function setupSessionInput(session) {
+  const stage = session.viewer;
+  stage.addEventListener('pointerdown', event => {
+    event.stopPropagation();
+    if (active !== session) {
+      const index = knownDevices.findIndex(device => device.serial === session.serial);
+      if (index >= 0) selectCenter(index, false);
+      return;
+    }
+    if (!session.controlReady || !session.video.videoWidth) return;
+    stage.focus({preventScroll: true});
+    if (event.pointerType === 'mouse' && event.button === 2) {
+      event.preventDefault();
+      pressAndroidKey(4, 0, session);
+      return;
+    }
+    if (event.pointerType === 'mouse' && event.button === 1) {
+      event.preventDefault();
+      pressAndroidKey(3, 0, session);
+      return;
+    }
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.preventDefault();
-    pressAndroidKey(4);
-    return;
-  }
-  if (event.pointerType === 'mouse' && event.button === 1) {
+    activePointers.add(event.pointerId);
+    stage.setPointerCapture(event.pointerId);
+    sendPointer(event, 0, session);
+  });
+
+  stage.addEventListener('pointermove', event => {
+    event.stopPropagation();
+    if (!activePointers.has(event.pointerId) || active !== session) return;
     event.preventDefault();
-    pressAndroidKey(3);
-    return;
-  }
-  if (event.pointerType === 'mouse' && event.button !== 0) return;
-  event.preventDefault();
-  activePointers.add(event.pointerId);
-  screenStage.setPointerCapture(event.pointerId);
-  sendPointer(event, 0);
-});
+    sendPointer(event, 2, session);
+  });
 
-screenStage.addEventListener('pointermove', event => {
-  event.stopPropagation();
-  if (!activePointers.has(event.pointerId)) return;
-  event.preventDefault();
-  sendPointer(event, 2);
-});
-
-function finishPointer(event, action) {
-  event.stopPropagation();
-  if (!activePointers.delete(event.pointerId)) return;
-  event.preventDefault();
-  sendPointer(event, action);
-  if (screenStage.hasPointerCapture(event.pointerId)) screenStage.releasePointerCapture(event.pointerId);
+  const finishPointer = (event, action) => {
+    event.stopPropagation();
+    if (!activePointers.delete(event.pointerId)) return;
+    event.preventDefault();
+    sendPointer(event, action, session);
+    if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+  };
+  stage.addEventListener('pointerup', event => finishPointer(event, 1));
+  stage.addEventListener('pointercancel', event => finishPointer(event, 3));
+  stage.addEventListener('click', event => event.stopPropagation());
+  stage.addEventListener('dblclick', event => event.stopPropagation());
+  stage.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  stage.addEventListener('wheel', event => {
+    event.stopPropagation();
+    if (active !== session || !session.controlReady || !session.video.videoWidth) return;
+    event.preventDefault();
+    const position = pointerPosition(event, session);
+    sendControl({
+      type: 'scroll', x: position.x, y: position.y,
+      hScroll: Math.max(-3, Math.min(3, -event.deltaX / 100)),
+      vScroll: Math.max(-3, Math.min(3, -event.deltaY / 100))
+    }, true, session);
+  }, {passive: false});
+  stage.addEventListener('keydown', event => {
+    if (active !== session || !session.controlReady) return;
+    if ((event.ctrlKey || event.metaKey) && event.code === 'KeyV') {
+      event.preventDefault();
+      pasteBrowserClipboard();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && (event.code === 'KeyC' || event.code === 'KeyX')) {
+      event.preventDefault();
+      sendControl({type: 'get-clipboard', copyKey: event.code === 'KeyC' ? 1 : 2}, false, session);
+      return;
+    }
+    const keycode = androidKeycodes[event.code];
+    if (keycode === undefined) return;
+    event.preventDefault();
+    sendControl({type: 'key', action: 0, keycode, repeat: event.repeat ? 1 : 0, metaState: androidMetaState(event)}, false, session);
+  });
+  stage.addEventListener('keyup', event => {
+    const keycode = androidKeycodes[event.code];
+    if (active !== session || !session.controlReady || keycode === undefined) return;
+    event.preventDefault();
+    sendControl({type: 'key', action: 1, keycode, repeat: 0, metaState: androidMetaState(event)}, false, session);
+  });
+  session.video.addEventListener('resize', () => updateVideoLayout(session));
 }
-
-screenStage.addEventListener('pointerup', event => finishPointer(event, 1));
-screenStage.addEventListener('pointercancel', event => finishPointer(event, 3));
-screenStage.addEventListener('click', event => event.stopPropagation());
-screenStage.addEventListener('dblclick', event => event.stopPropagation());
-screenStage.addEventListener('contextmenu', event => {
-  event.preventDefault();
-  event.stopPropagation();
-});
-screenStage.addEventListener('wheel', event => {
-  event.stopPropagation();
-  if (!active?.controlReady || !video.videoWidth) return;
-  event.preventDefault();
-  const position = pointerPosition(event);
-  sendControl({
-    type: 'scroll', x: position.x, y: position.y,
-    hScroll: Math.max(-3, Math.min(3, -event.deltaX / 100)),
-    vScroll: Math.max(-3, Math.min(3, -event.deltaY / 100))
-  }, true);
-}, {passive: false});
-
-screenStage.addEventListener('keydown', event => {
-  if (!active?.controlReady) return;
-  if ((event.ctrlKey || event.metaKey) && event.code === 'KeyV') {
-    event.preventDefault();
-    pasteBrowserClipboard();
-    return;
-  }
-  if ((event.ctrlKey || event.metaKey) && (event.code === 'KeyC' || event.code === 'KeyX')) {
-    event.preventDefault();
-    sendControl({type: 'get-clipboard', copyKey: event.code === 'KeyC' ? 1 : 2});
-    return;
-  }
-  const keycode = androidKeycodes[event.code];
-  if (keycode === undefined) return;
-  event.preventDefault();
-  sendControl({type: 'key', action: 0, keycode, repeat: event.repeat ? 1 : 0, metaState: androidMetaState(event)});
-});
-
-screenStage.addEventListener('keyup', event => {
-  const keycode = androidKeycodes[event.code];
-  if (!active?.controlReady || keycode === undefined) return;
-  event.preventDefault();
-  sendControl({type: 'key', action: 1, keycode, repeat: 0, metaState: androidMetaState(event)});
-});
 
 document.querySelectorAll('[data-keycode]').forEach(button => button.addEventListener('click', () => {
   pressAndroidKey(Number(button.dataset.keycode));
@@ -1180,7 +1505,7 @@ function delay(milliseconds) {
 async function waitForControlReady(session, timeout = 12000) {
   const deadline = Date.now() + timeout;
   while (active === session && Date.now() < deadline) {
-    if (session.controlReady && video.videoWidth) return true;
+    if (session.controlReady && session.video.videoWidth) return true;
     await delay(150);
   }
   return false;
@@ -1249,19 +1574,24 @@ appPackage.addEventListener('keydown', event => {
   }
 });
 
-document.querySelector('#stop-button').addEventListener('click', stopViewer);
+document.querySelector('#stop-button').addEventListener('click', () => stopViewer(active?.serial));
 saveSettingsButton.addEventListener('click', saveDeviceSettings);
-video.addEventListener('resize', updateVideoLayout);
-window.addEventListener('resize', updateVideoLayout);
+saveConcurrencyButton.addEventListener('click', saveConcurrencyLimit);
+window.addEventListener('resize', () => {
+  for (const session of sessions.values()) updateVideoLayout(session);
+});
 const dockResizeObserver = new ResizeObserver(() => {
   if (carouselObjects.length) requestAnimationFrame(layoutCarousel);
 });
 dockResizeObserver.observe(deviceDock);
 window.addEventListener('beforeunload', () => {
-  if (active?.id) navigator.sendBeacon(`/api/sessions/${encodeURIComponent(active.id)}/close`, new Blob());
+  for (const session of sessions.values()) {
+    if (session.id) navigator.sendBeacon(`/api/sessions/${encodeURIComponent(session.id)}/close`, new Blob());
+  }
 });
 
 logInfo('页面启动，浏览器能力诊断', browserDiagnostics());
 layoutCarousel();
-scanDevices();
+refreshDevices();
+loadConcurrencyLimit();
 setInterval(refreshDevices, 2500);

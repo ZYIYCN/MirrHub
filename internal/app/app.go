@@ -48,8 +48,12 @@ type Service struct {
 	paired           *PairedStore
 	email            *EmailStore
 	mu               sync.RWMutex
+	deviceMu         sync.RWMutex
 	connectMu        sync.Mutex
 	lastConnectCheck time.Time
+	deviceInventory  []adb.Device
+	inventoryReady   bool
+	deviceStatuses   map[string]cachedDeviceStatus
 	sessions         map[string]*session
 	closed           bool
 	monitorCancel    context.CancelFunc
@@ -101,7 +105,7 @@ func New(cfg Config) (*Service, error) {
 		MaxSize: cfg.MaxSize,
 		Bitrate: cfg.Bitrate,
 		MaxFPS:  cfg.MaxFPS,
-	})
+	}, cfg.MaxSessions)
 	if err != nil {
 		return nil, err
 	}
@@ -114,12 +118,13 @@ func New(cfg Config) (*Service, error) {
 		return nil, err
 	}
 	service := &Service{
-		cfg:      cfg,
-		api:      webrtc.NewAPI(webrtc.WithSettingEngine(webrtcSettings)),
-		settings: settingsStore,
-		paired:   pairedStore,
-		email:    emailStore,
-		sessions: make(map[string]*session),
+		cfg:            cfg,
+		api:            webrtc.NewAPI(webrtc.WithSettingEngine(webrtcSettings)),
+		settings:       settingsStore,
+		paired:         pairedStore,
+		email:          emailStore,
+		sessions:       make(map[string]*session),
+		deviceStatuses: make(map[string]cachedDeviceStatus),
 	}
 	service.startMonitoring()
 	return service, nil
@@ -132,8 +137,11 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /api/devices", s.devices)
 	mux.HandleFunc("POST /api/scan", s.scanDevices)
 	mux.HandleFunc("POST /api/pair", s.pairDevice)
+	mux.HandleFunc("POST /api/connect", s.connectPairedDevice)
 	mux.HandleFunc("GET /api/devices/{serial}/settings", s.getDeviceSettings)
 	mux.HandleFunc("PUT /api/devices/{serial}/settings", s.putDeviceSettings)
+	mux.HandleFunc("GET /api/settings/concurrency", s.getConcurrencySettings)
+	mux.HandleFunc("PUT /api/settings/concurrency", s.putConcurrencySettings)
 	mux.HandleFunc("GET /api/devices/{serial}/status", s.deviceStatus)
 	mux.HandleFunc("GET /api/devices/{serial}/files", s.phoneFiles)
 	mux.HandleFunc("GET /api/devices/{serial}/files/download", s.downloadPhoneFile)
@@ -186,12 +194,12 @@ func (s *Service) index(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name != "app.js" && name != "style.css" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" {
+	if name != "app.js" && name != "particle-field.js" && name != "style.css" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" && name != "liquidGL.js" {
 		http.NotFound(w, r)
 		return
 	}
 	file := name
-	if name == "three.module.js" || name == "three.core.js" || name == "CSS3DRenderer.js" {
+	if name == "three.module.js" || name == "three.core.js" || name == "CSS3DRenderer.js" || name == "liquidGL.js" {
 		file = "vendor/" + name
 	}
 	data, err := s.cfg.WebFiles.ReadFile(file)
@@ -201,6 +209,8 @@ func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(name, ".js") {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	} else if strings.HasSuffix(name, ".png") {
+		w.Header().Set("Content-Type", "image/png")
 	} else {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	}
@@ -209,8 +219,7 @@ func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) devices(w http.ResponseWriter, r *http.Request) {
-	go s.autoConnectPaired(context.Background())
-	devices, err := s.cfg.ADB.List(r.Context())
+	devices, err := s.listDevices(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "devices": []adb.Device{}})
 		return
@@ -280,11 +289,33 @@ func (s *Service) putDeviceSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settings)
 }
 
+func (s *Service) getConcurrencySettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]int{"maxConcurrentSessions": s.settings.MaxConcurrentSessions()})
+}
+
+func (s *Service) putConcurrencySettings(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request struct {
+		MaxConcurrentSessions int `json:"maxConcurrentSessions"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid concurrency limit"})
+		return
+	}
+	if err := s.settings.PutMaxConcurrentSessions(request.MaxConcurrentSessions); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"maxConcurrentSessions": request.MaxConcurrentSessions})
+}
+
 func (s *Service) knownDevice(ctx context.Context, serial string) (bool, error) {
 	if serial == "" {
 		return false, nil
 	}
-	devices, err := s.cfg.ADB.List(ctx)
+	devices, err := s.listDevices(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -336,7 +367,7 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if currentCount >= s.cfg.MaxSessions {
+	if currentCount >= s.settings.MaxConcurrentSessions() {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "maximum number of active streams reached"})
 		return
@@ -429,7 +460,7 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	current = &session{id: id, serial: request.Serial, track: track, peer: peer, ctx: ctx, cancel: cancel, status: "connecting", quality: quality}
 	s.mu.Lock()
-	if s.closed || len(s.sessions) >= s.cfg.MaxSessions {
+	if s.closed || len(s.sessions) >= s.settings.MaxConcurrentSessions() {
 		s.mu.Unlock()
 		cancel()
 		_ = peer.Close()

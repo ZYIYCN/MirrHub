@@ -189,10 +189,15 @@ func (s *Service) deviceStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	status, err := s.cfg.ADB.DeviceStatus(r.Context(), serial)
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
+	status, cached := s.cachedStatus(serial)
+	if !cached {
+		var err error
+		status, err = s.cfg.ADB.DeviceStatus(r.Context(), serial)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.cacheStatus(serial, status)
 	}
 	s.mu.RLock()
 	for _, current := range s.sessions {
@@ -227,7 +232,7 @@ func (s *Service) startSystemIntent(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) readyDevice(w http.ResponseWriter, r *http.Request) (string, bool) {
 	serial := r.PathValue("serial")
-	devices, err := s.cfg.ADB.List(r.Context())
+	devices, err := s.listDevices(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return "", false

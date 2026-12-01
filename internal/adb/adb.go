@@ -66,10 +66,31 @@ func (c *Client) Discover(ctx context.Context) ([]MDNSService, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	output, err := exec.CommandContext(ctx, c.path, "mdns", "services").CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("adb mdns services failed: %w: %s", err, strings.TrimSpace(string(output)))
+	services := parseMDNSServices(string(output))
+	active, activeErr := discoverMDNS(ctx)
+	if err != nil && activeErr != nil && len(services) == 0 {
+		return nil, fmt.Errorf("ADB mDNS discovery failed: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	return parseMDNSServices(string(output)), nil
+	if activeErr != nil && len(services) == 0 {
+		return nil, activeErr
+	}
+	return mergeMDNSServices(services, active), nil
+}
+
+func mergeMDNSServices(groups ...[]MDNSService) []MDNSService {
+	result := make([]MDNSService, 0)
+	seen := make(map[string]bool)
+	for _, group := range groups {
+		for _, service := range group {
+			key := service.Kind + "|" + service.Endpoint
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			result = append(result, service)
+		}
+	}
+	return result
 }
 
 func parseMDNSServices(output string) []MDNSService {
@@ -80,20 +101,31 @@ func parseMDNSServices(output string) []MDNSService {
 		if len(fields) < 2 {
 			continue
 		}
-		name, endpoint := fields[0], fields[len(fields)-1]
-		if !strings.HasPrefix(name, "_adb-tls-pairing._tcp") && !strings.HasPrefix(name, "_adb-tls-connect._tcp") {
+		serviceIndex := -1
+		for index, field := range fields[:len(fields)-1] {
+			if strings.HasPrefix(field, "_adb-tls-pairing._tcp") || strings.HasPrefix(field, "_adb-tls-connect._tcp") {
+				serviceIndex = index
+				break
+			}
+		}
+		if serviceIndex < 0 {
 			continue
 		}
+		serviceType, endpoint := fields[serviceIndex], fields[len(fields)-1]
 		if _, _, err := net.SplitHostPort(endpoint); err != nil {
 			continue
 		}
-		if seen[name+"|"+endpoint] {
+		if seen[serviceType+"|"+endpoint] {
 			continue
 		}
-		seen[name+"|"+endpoint] = true
+		seen[serviceType+"|"+endpoint] = true
 		kind := "connect"
-		if strings.HasPrefix(name, "_adb-tls-pairing._tcp") {
+		if strings.HasPrefix(serviceType, "_adb-tls-pairing._tcp") {
 			kind = "pairing"
+		}
+		name := serviceType
+		if serviceIndex > 0 {
+			name = fields[0]
 		}
 		services = append(services, MDNSService{Name: name, Endpoint: endpoint, Kind: kind})
 	}

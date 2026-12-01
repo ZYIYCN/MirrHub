@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,18 @@ func (s *Service) scanDevices(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": s.deviceCards(devices, services)})
+	s.storeDeviceInventory(devices)
+	pairingCount := 0
+	for _, service := range services {
+		if service.Kind == "pairing" {
+			pairingCount++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"devices":         s.deviceCards(devices, services),
+		"services":        len(services),
+		"pairingServices": pairingCount,
+	})
 }
 
 func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
@@ -42,35 +54,66 @@ func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	var request struct {
-		Endpoint string `json:"endpoint"`
-		Code     string `json:"code"`
+		Endpoint        string `json:"endpoint"`
+		ConnectEndpoint string `json:"connectEndpoint"`
+		Address         string `json:"address"`
+		Code            string `json:"code"`
 	}
 	if err := decoder.Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入配对端点和手机显示的配对码"})
 		return
 	}
-	if err := s.cfg.ADB.Pair(r.Context(), request.Endpoint, request.Code); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	var connectedEndpoint string
-	var services []adb.MDNSService
-	for attempt := 0; attempt < 5; attempt++ {
-		services, _ = s.cfg.ADB.Discover(r.Context())
+	if request.Endpoint == "" && request.Address != "" {
+		services, _ := s.cfg.ADB.Discover(r.Context())
 		for _, service := range services {
-			if service.Kind == "connect" && endpointHost(service.Endpoint) == endpointHost(request.Endpoint) {
-				connectedEndpoint = service.Endpoint
+			if service.Kind == "pairing" && endpointHost(service.Endpoint) == request.Address {
+				request.Endpoint = service.Endpoint
 				break
 			}
 		}
-		if connectedEndpoint != "" {
-			break
-		}
-		select {
-		case <-r.Context().Done():
-			writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "配对已成功，请保持手机无线调试页面开启后重试扫描"})
+	}
+	if request.Endpoint == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "未发现该设备的配对端口。请在手机无线调试页面打开“使用配对码配对设备”，保持配对码弹窗开启后重试"})
+		return
+	}
+	if request.ConnectEndpoint != "" {
+		pairHost, _, pairErr := validateManualADBEndpoint(request.Endpoint)
+		connectHost, _, connectErr := validateManualADBEndpoint(request.ConnectEndpoint)
+		if pairErr != nil || connectErr != nil || !pairHost.Equal(connectHost) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "设备 IP 或端口无效，请检查后重试"})
 			return
-		case <-time.After(700 * time.Millisecond):
+		}
+	}
+	if err := s.cfg.ADB.Pair(r.Context(), request.Endpoint, request.Code); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "配对失败，请检查后重试：" + err.Error()})
+		return
+	}
+	connectedEndpoint := request.ConnectEndpoint
+	var services []adb.MDNSService
+	if connectedEndpoint != "" {
+		if err := s.paired.Put(PairedDevice{Endpoint: connectedEndpoint, Address: endpointHost(connectedEndpoint), Name: endpointHost(connectedEndpoint), PairedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "配对已成功，但保存设备失败：" + err.Error()})
+			return
+		}
+	}
+	if connectedEndpoint == "" {
+		for attempt := 0; attempt < 5; attempt++ {
+			services, _ = s.cfg.ADB.Discover(r.Context())
+			for _, service := range services {
+				if service.Kind == "connect" && endpointHost(service.Endpoint) == endpointHost(request.Endpoint) {
+					connectedEndpoint = service.Endpoint
+					break
+				}
+			}
+			if connectedEndpoint != "" {
+				break
+			}
+			select {
+			case <-r.Context().Done():
+				writeJSON(w, http.StatusGatewayTimeout, map[string]string{"error": "配对已成功，请保持手机无线调试页面开启后重试扫描"})
+				return
+			case <-time.After(700 * time.Millisecond):
+			}
 		}
 	}
 	if connectedEndpoint == "" {
@@ -78,7 +121,11 @@ func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cfg.ADB.Connect(r.Context(), connectedEndpoint); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "配对成功但连接失败：" + err.Error()})
+		message := "配对成功但连接失败，设备已保存；请检查连接端口后重试：" + err.Error()
+		if request.ConnectEndpoint == "" {
+			message = "配对成功但连接失败：" + err.Error()
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": message})
 		return
 	}
 	devices, err := s.cfg.ADB.List(r.Context())
@@ -86,6 +133,7 @@ func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
+	s.storeDeviceInventory(devices)
 	var serial, name string
 	for _, device := range devices {
 		if device.Serial == connectedEndpoint && device.State == "device" {
@@ -93,11 +141,114 @@ func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if err := s.paired.Put(PairedDevice{Endpoint: connectedEndpoint, Address: endpointHost(connectedEndpoint), Name: name, Serial: serial, PairedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+	if err := s.paired.Put(PairedDevice{Endpoint: connectedEndpoint, Address: endpointHost(connectedEndpoint), Name: nameOrAddress(name, endpointHost(connectedEndpoint)), Serial: serial, PairedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"paired": true, "endpoint": connectedEndpoint, "devices": s.deviceCards(devices, services)})
+}
+
+func (s *Service) connectPairedDevice(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request struct {
+		Endpoint string `json:"endpoint"`
+		Address  string `json:"address"`
+	}
+	if err := decoder.Decode(&request); err != nil || request.Endpoint == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请输入已配对设备的连接端点"})
+		return
+	}
+	endpointIP, _, endpointErr := validateManualADBEndpoint(request.Endpoint)
+	if endpointErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "设备 IP 或连接端口无效"})
+		return
+	}
+	address := endpointHost(request.Endpoint)
+	if request.Address != "" {
+		requestIP := net.ParseIP(strings.Trim(request.Address, "[]"))
+		if requestIP == nil || !requestIP.Equal(endpointIP) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "设备 IP 与连接端点不匹配"})
+			return
+		}
+	}
+
+	var saved *PairedDevice
+	for _, device := range s.paired.List() {
+		if (request.Endpoint != "" && device.Endpoint == request.Endpoint) || (request.Address != "" && device.Address == request.Address) {
+			copy := device
+			saved = &copy
+			break
+		}
+	}
+	if saved == nil {
+		saved = &PairedDevice{Endpoint: request.Endpoint, Address: address, Name: address, PairedAt: time.Now().UTC().Format(time.RFC3339)}
+	}
+	if _, _, err := validateManualADBEndpoint(saved.Endpoint); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "已保存的连接端点无效，请重新添加设备"})
+		return
+	}
+
+	services, _ := s.cfg.ADB.Discover(r.Context())
+	for _, service := range services {
+		if service.Kind == "connect" && endpointHost(service.Endpoint) == saved.Address {
+			saved.Endpoint = service.Endpoint
+			break
+		}
+	}
+	if err := s.cfg.ADB.Connect(r.Context(), saved.Endpoint); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "连接设备失败，请检查手机无线调试状态和连接端口后重试：" + err.Error()})
+		return
+	}
+
+	devices, err := s.cfg.ADB.List(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	s.storeDeviceInventory(devices)
+	connected := false
+	for _, device := range devices {
+		if device.Serial == saved.Endpoint && device.State == "device" {
+			saved.Serial = device.Serial
+			saved.Name = nameOrAddress(device.Model, saved.Address)
+			connected = true
+			break
+		}
+	}
+	if !connected {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "ADB 已尝试连接，但设备尚未授权或未上线；请检查手机上的调试授权提示"})
+		return
+	}
+	if err := s.paired.Put(*saved); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "设备已连接，但更新已配对记录失败：" + err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"connected": true, "endpoint": saved.Endpoint, "devices": s.deviceCards(devices, services)})
+}
+
+func validateManualADBEndpoint(endpoint string) (net.IP, int, error) {
+	host, portText, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return nil, 0, err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return nil, 0, net.InvalidAddrError("ADB endpoint host must be an IP address")
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, 0, net.InvalidAddrError("ADB endpoint port must be between 1 and 65535")
+	}
+	return ip, port, nil
+}
+
+func nameOrAddress(name, address string) string {
+	if name != "" {
+		return name
+	}
+	return address
 }
 
 func (s *Service) deviceCards(connected []adb.Device, discovered []adb.MDNSService) []deviceCard {
@@ -162,21 +313,59 @@ func (s *Service) deviceCards(connected []adb.Device, discovered []adb.MDNSServi
 
 func (s *Service) autoConnectPaired(ctx context.Context) {
 	s.connectMu.Lock()
-	if time.Since(s.lastConnectCheck) < 20*time.Second {
+	if time.Since(s.lastConnectCheck) < 10*time.Second {
 		s.connectMu.Unlock()
 		return
 	}
 	s.lastConnectCheck = time.Now()
 	s.connectMu.Unlock()
-	services, _ := s.cfg.ADB.Discover(ctx)
-	devices, _ := s.cfg.ADB.List(ctx)
-	connected := make(map[string]bool, len(devices))
+	devices, err := s.cfg.ADB.List(ctx)
+	if err != nil {
+		if s.cfg.Logger != nil {
+			s.cfg.Logger.Printf("background ADB device check failed: %v", err)
+		}
+		return
+	}
+	connected := make(map[string]adb.Device, len(devices))
+	connectedAddresses := make(map[string]bool, len(devices))
 	for _, device := range devices {
 		if device.State == "device" {
-			connected[device.Serial] = true
+			connected[device.Serial] = device
+			connectedAddresses[endpointHost(device.Serial)] = true
 		}
 	}
-	for _, saved := range s.paired.List() {
+	savedDevices := s.paired.List()
+	needsDiscovery := false
+	for index, saved := range savedDevices {
+		var current adb.Device
+		for _, device := range connected {
+			if endpointHost(device.Serial) == saved.Address {
+				current = device
+				break
+			}
+		}
+		if current.Serial != "" {
+			if saved.Endpoint != current.Serial || saved.Serial != current.Serial {
+				saved.Endpoint = current.Serial
+				saved.Serial = current.Serial
+				_ = s.paired.Put(saved)
+			}
+			savedDevices[index] = saved
+			continue
+		}
+		needsDiscovery = true
+	}
+	if !needsDiscovery {
+		return
+	}
+	services, discoverErr := s.cfg.ADB.Discover(ctx)
+	if discoverErr != nil && s.cfg.Logger != nil {
+		s.cfg.Logger.Printf("background ADB discovery failed; retrying saved endpoints: %v", discoverErr)
+	}
+	for _, saved := range savedDevices {
+		if connectedAddresses[saved.Address] {
+			continue
+		}
 		endpoint := saved.Endpoint
 		for _, service := range services {
 			if service.Kind == "connect" && endpointHost(service.Endpoint) == saved.Address {
@@ -184,8 +373,14 @@ func (s *Service) autoConnectPaired(ctx context.Context) {
 				break
 			}
 		}
-		if !connected[endpoint] {
-			if s.cfg.ADB.Connect(ctx, endpoint) == nil && endpoint != saved.Endpoint {
+		if _, ok := connected[endpoint]; !ok {
+			if connectErr := s.cfg.ADB.Connect(ctx, endpoint); connectErr != nil {
+				if s.cfg.Logger != nil {
+					s.cfg.Logger.Printf("background reconnect for %s failed: %v", saved.Address, connectErr)
+				}
+				continue
+			}
+			if endpoint != saved.Endpoint {
 				saved.Endpoint = endpoint
 				_ = s.paired.Put(saved)
 			}

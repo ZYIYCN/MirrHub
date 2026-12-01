@@ -6,8 +6,7 @@
 .pair-dialog{width:min(390px,calc(100% - 32px));padding:0;border:1px solid #415777;border-radius:13px;background:linear-gradient(145deg,#172337,#0d141e);color:#eaf0f8;box-shadow:0 28px 100px #000b}.pair-dialog::backdrop{background:#02050bc9;backdrop-filter:blur(8px)}.pair-dialog form{position:relative;padding:27px}.dialog-close{position:absolute;right:13px;top:9px;border:0;background:none;color:#8c9db4;font-size:24px}.pair-dialog h2{margin:6px 0 8px;font:700 20px Manrope,sans-serif}.pair-dialog p{margin:0 0 21px;color:#91a0b5;font-size:11px;line-height:1.6}.pair-code-label{display:grid;gap:7px;color:#aab8ca;font:9px "DM Mono",monospace}.pair-code-label input{height:48px;padding:0 13px;border:1px solid #374c6a;border-radius:7px;background:#0b121d;color:#f2f7ff;font:24px "DM Mono",monospace;letter-spacing:7px;text-align:center;outline:none}.pair-code-label input:focus{border-color:#81a9e6}.pair-error{min-height:24px;padding-top:6px;color:#ed9797;font-size:9px}.dialog-actions{display:flex;justify-content:flex-end;gap:8px}.dialog-cancel{height:34px;padding:0 14px;border:1px solid #34445b;border-radius:6px;background:#111a27;color:#aab6c6;font-size:10px}
 @media(max-width:1050px){.console-shell{padding:0 22px 22px}.gallery-viewport{height:480px}.device-card{width:286px;height:440px}.control-toolbar{flex-wrap:wrap;justify-content:flex-start}.control-text{width:160px}.app-controls{margin-left:auto}.control-status{max-width:100px}}
 @media(max-width:640px){.console-shell{padding:0 12px 14px}.topbar{height:62px;flex-basis:62px}.brand{gap:8px;font-size:13px}.brand-caption{font-size:7px}.lan-badge{display:none}.scan-button{height:31px;padding:0 9px;font-size:9px}.gallery-intro{height:98px}.gallery-intro h1{font-size:19px}.gallery-intro p{max-width:260px;font-size:9px;line-height:1.6}.gallery-viewport{height:445px;perspective:1100px}.device-card{width:270px;height:415px}.card-footer{height:92px}.gallery-hint{height:27px}.device-dock{padding:11px 10px 8px}.dock-settings{gap:7px;overflow-x:auto}.dock-settings select{min-width:90px}.settings-status{display:none}.dock-heading h2{font-size:12px}.control-toolbar{max-height:74px;overflow-x:auto;align-items:flex-start}.control-group{flex:none}.text-controls{min-width:395px}.app-controls{margin-left:0;min-width:250px}.control-status{display:none}.control-text{width:115px}.package-input{width:110px}.main-footer{font-size:7px}}
-.device-card{transition:border-color .25s,box-shadow .25s,transform .28s cubic-bezier(.22,.75,.22,1)}
-.gallery-viewport.dragging .device-card{transition:border-color .25s,box-shadow .25s}
+.device-card{transition:border-color .25s,box-shadow .25s}
 .pair-card-action{position:relative;z-index:1;width:74px;height:74px;padding:0;border:1px solid #8bb5f7;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#87b7ff,#3972cf);color:#071323;box-shadow:0 12px 38px #3c75d288;transition:transform .18s,box-shadow .18s}
 .pair-card-action span{font-size:31px;line-height:1;transform:translateY(5px)}
 .pair-card-action small{font-size:9px;font-weight:700;transform:translateY(-8px)}
@@ -15,6 +14,19 @@
 .pair-footer-copy{display:grid;gap:6px;text-align:center}
 .pair-footer-copy strong{font-size:10px;color:#c8d6ea}
 .pair-footer-copy span{font:8px "DM Mono",monospace;color:#718199}
+.scan-dialog{width:min(420px,calc(100% - 28px));padding:0;border:1px solid #405a7e;border-radius:10px;background:#0d1622;color:#edf4ff;box-shadow:0 30px 110px #000d}
+.scan-dialog::backdrop{background:#02050bd9;backdrop-filter:blur(8px)}
+.scan-loader{padding:34px 30px 28px;text-align:center}
+.scan-loader h2{margin:10px 0 7px;font:700 19px Manrope,sans-serif}
+.scan-loader p{min-height:18px;margin:0 0 18px;color:#a8b8ce;font-size:11px}
+.scan-loader small{display:block;margin-top:15px;color:#718199;font-size:9px}
+.scan-radar{position:relative;width:58px;height:58px;margin:0 auto 20px;display:block;border:1px solid #6386b8;border-radius:50%;background:radial-gradient(circle,#78a9ee22 0 4%,transparent 5% 42%,#567aa322 43% 45%,transparent 46%)}
+.scan-radar::before{content:"";position:absolute;inset:5px;border-radius:50%;background:conic-gradient(from 0deg,#82b1f500 0 72%,#82b1f588 96%,#82b1f500 100%);animation:scan-sweep 1.2s linear infinite}
+.scan-radar::after{content:"";position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:#76e3ae;box-shadow:0 0 13px #76e3ae}
+@keyframes scan-sweep{to{transform:rotate(360deg)}}
+.scan-progress-track{height:6px;overflow:hidden;border-radius:3px;background:#1a293d}
+.scan-progress-track span{display:block;width:0;height:100%;border-radius:3px;background:linear-gradient(90deg,#4c7cca,#8bb9fa);transition:width .18s ease}
+.scan-percent{margin-top:7px;color:#91a9c8;font:10px "DM Mono",monospace}
 .console-shell{width:100%;max-width:none;padding-left:clamp(16px,3vw,52px);padding-right:clamp(16px,3vw,52px)}
 .gallery-viewport{height:590px}
 .gallery-root .css3d-renderer,.gallery-root .css3d-renderer>div{pointer-events:none}
@@ -29,15 +41,19 @@
 .view-card-action strong{font-size:11px;transform:translateY(-10px)}
 .view-card-action:hover{transform:translateY(-32px) scale(1.06);background:#fff}
 .card-waiting{position:relative;z-index:1;display:grid;justify-items:center;gap:18px;color:#8291a6;font-size:10px}
-.streaming-card{border:0;background:#030509;overflow:visible}
-.streaming-card .card-topline,.streaming-card .card-preview-note,.streaming-card .card-preview::before{display:none}
-.streaming-card .card-preview{position:absolute;inset:0;margin:0;border:0;border-radius:8px;overflow:visible;background:#030509}
-.streaming-card .screen-stage{position:absolute;z-index:4;inset:-18px;width:auto!important;height:auto!important;border:0;border-radius:0;overflow:visible;background:transparent}
-.streaming-card video{position:absolute;inset:18px;width:calc(100% - 36px);height:calc(100% - 36px);border-radius:8px;object-fit:cover}
-.streaming-card .video-overlay{inset:18px;border-radius:8px}
+.streaming-card{border-color:#6f94c8;background:linear-gradient(150deg,#172337 0%,#101722 58%,#0a1019 100%)}
+.streaming-card .card-topline,.streaming-card .card-preview-note{display:none}
+.streaming-card .card-preview,.streaming-card .card-preview::before{position:absolute;inset:0;margin:0;border:0;border-radius:inherit;background:#080b10}
+.streaming-card .card-preview::before{display:none}
+.session-viewer{position:absolute;z-index:1;inset:0;overflow:hidden;border-radius:inherit;background:#080b10;touch-action:none}
+.session-video{display:block;width:100%;height:100%;object-fit:cover;background:#080b10;pointer-events:none}
+.session-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#080c12bd;color:#9ba9bc;font-size:10px;text-align:center;padding:14px;transition:opacity .35s}
+.session-overlay.ready{opacity:0;pointer-events:none}
+.session-overlay.failed{background:#0b1018d9;color:#e6a3a3}
+.session-viewer.control-ready{cursor:crosshair}
 .device-dock{width:100%;max-width:none}
 @media(max-width:1050px){.gallery-viewport{height:550px}.device-card{width:330px;height:500px}}
-@media(max-width:640px){.console-shell{padding-left:12px;padding-right:12px}.gallery-viewport{height:515px}.device-card{width:310px;height:475px}.streaming-card .card-preview,.streaming-card video,.streaming-card .video-overlay{border-radius:7px}.device-dock{width:100%}}
+@media(max-width:640px){.console-shell{padding-left:12px;padding-right:12px}.gallery-viewport{height:515px}.device-card{width:310px;height:475px}.device-dock{width:100%}}
 .gallery-viewport{height:640px;margin-top:8px}
 .main-footer{padding-top:12px;justify-content:flex-end}
 @media(max-width:1050px){.gallery-viewport{height:590px}}
@@ -53,3 +69,129 @@
 @media(max-width:1050px){.gallery-viewport{height:calc(100vh - 20px);min-height:620px}.device-card{width:380px;height:560px}}
 @media(max-width:640px){.gallery-viewport{height:calc(100vh - 12px);min-height:545px}.device-card{width:340px;height:510px}.device-dock{left:10px;right:10px;bottom:10px}}
 .device-status-row{display:flex;align-items:center;justify-content:space-between;gap:10px;overflow-x:auto;padding:8px 2px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);color:#8291a6;font:9px "DM Mono",monospace;white-space:nowrap}.device-status-row span{display:flex;gap:5px}.device-status-row b{color:#d7e3f4;font-weight:500}.control-toolbar{justify-content:flex-start;overflow-x:auto;scrollbar-width:thin}.control-toolbar>.control-group{flex:none}.quality-controls{align-items:end;padding-right:9px;border-right:1px solid var(--line)}.quality-controls label{display:grid;grid-template-columns:auto;gap:3px;color:#7e8ca1;font:8px "DM Mono",monospace}.quality-controls select,.quality-controls input{height:24px;min-width:54px;border:1px solid #29394e;border-radius:4px;background:#101925;color:#d6deea;font:9px "DM Mono",monospace;padding:0 5px}.quality-controls input{width:58px}.quality-controls small{display:none}.device-dock .dock-settings{display:none}.feature-dialog{width:min(560px,calc(100% - 24px));max-height:min(86vh,760px);overflow:auto;padding:26px;border:1px solid #415777;border-radius:13px;background:linear-gradient(145deg,#172337,#0d141e);color:#eaf0f8;box-shadow:0 28px 100px #000b}.feature-dialog::backdrop{background:#02050bc9;backdrop-filter:blur(8px)}.feature-dialog h2{margin:6px 0 18px;font:700 20px Manrope,sans-serif}.feature-dialog form{position:relative}.feature-dialog .dialog-close{position:absolute;right:0;top:-13px;border:0;background:none;color:#8c9db4;font-size:24px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}.form-grid label{display:grid;gap:5px;color:#aab8ca;font:9px "DM Mono",monospace}.form-grid .wide{grid-column:1/-1}.form-grid input,.form-grid select{height:34px;min-width:0;padding:0 9px;border:1px solid #34465e;border-radius:5px;background:#0b121d;color:#e5edf8;font-size:11px}.notify-options{display:flex;gap:18px;margin:14px 0;color:#aab8ca;font-size:10px}.dialog-note{color:#91a0b5;font-size:10px;line-height:1.5}.dialog-error{min-height:24px;padding-top:6px;color:#ed9797;font-size:10px}.file-dialog{width:min(700px,calc(100% - 24px))}.file-breadcrumb{padding:8px 0;color:#8ba1c0;font-size:10px}.file-breadcrumb button{border:0;background:none;color:#a9c8f5;font-size:10px}.file-list{max-height:55vh;overflow:auto;border:1px solid #29394e;border-radius:7px}.file-entry{min-height:38px;padding:7px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #ffffff0b;color:#dbe5f3;font-size:10px}.file-entry:last-child{border-bottom:0}.file-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.directory-entry{border:0;background:none;color:#dce9fb;text-align:left;cursor:pointer}.file-entry small{color:#8190a5;font:9px "DM Mono",monospace}.download-file{color:#a9c8f5;text-decoration:none}.drop-zone{min-height:96px;padding:20px;display:grid;place-content:center;border:1px dashed #506d96;border-radius:8px;background:#0b1420;color:#a9b9cf;text-align:center;font-size:11px}.drop-zone button{display:inline;border:0;background:none;color:#a9c8f5;text-decoration:underline}.drop-zone.drag-over{border-color:#9bc1ff;background:#15253a}.selection-list{min-height:34px;margin-top:10px;color:#bdcadd;font-size:10px;line-height:1.7;overflow-wrap:anywhere}@media(max-width:640px){.device-status-row{justify-content:flex-start}.feature-dialog{padding:22px 17px}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.notify-options{gap:10px;flex-wrap:wrap}.control-toolbar{max-height:74px}}
+.add-device-button{height:34px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #344b6c;border-radius:7px;background:#111c2a;color:#b9cbe3;font-size:10px;white-space:nowrap;transition:.2s}.add-device-button span{font-size:15px;line-height:0}.add-device-button:hover{border-color:#789bc9;color:#e5efff;transform:translateY(-1px)}.add-device-dialog .form-grid{margin-bottom:10px}.add-device-dialog .dialog-note{margin-bottom:4px}
+@media(max-width:640px){.dock-state{gap:7px}.add-device-button{height:31px;padding:0 8px;font-size:9px}.device-dock.empty-dock .dock-state{gap:6px}.device-dock.empty-dock .stream-badge{display:none}}
+.connect-card-action{border:1px solid #8bb5f7;background:linear-gradient(145deg,#dce9fc,#9fbbe5);color:#102038}.connect-card-action:disabled{opacity:.62;cursor:wait;transform:translateY(-32px)}
+:root,body{background:#000}
+.gallery-viewport{width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}
+@media(max-width:640px){.gallery-viewport{margin-left:-12px;margin-right:-12px}}
+.device-dock{isolation:isolate;background:transparent;box-shadow:0 20px 58px #0008,0 1px 0 #ffffff0f inset}
+.device-dock-glass{position:absolute;z-index:0;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(145deg,rgba(20,33,49,.78),rgba(7,12,20,.7));backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);overflow:hidden}
+.device-dock>.dock-heading,.device-dock>.device-status-row,.device-dock>.control-toolbar{position:relative;z-index:2}
+@media(prefers-reduced-transparency:reduce){.device-dock-glass{background:#0d1622f5;backdrop-filter:none;-webkit-backdrop-filter:none}}
+.concurrency-controls{align-items:center;gap:5px;padding-right:9px;border-right:1px solid var(--line);white-space:nowrap}.concurrency-controls label,.concurrency-controls>span{color:#7e8ca1;font:8px "DM Mono",monospace}.concurrency-controls input{width:54px;height:24px;padding:0 5px;border:1px solid #29394e;border-radius:4px;background:#101925;color:#d6deea;font:9px "DM Mono",monospace}.concurrency-status{min-width:42px;font-size:8px;color:#8494ab}.concurrency-status.error{color:#e89595}
+.card-preview{background:transparent}.card-preview::before{display:none}.card-preview-note{display:none}
+
+/* Apple-inspired Liquid Glass material system. Depth comes from tint, light and
+   shadow rather than the gray outlines used by the original console theme. */
+:root{
+  --glass-clear:rgba(255,255,255,.075);
+  --glass-soft:rgba(19,31,49,.58);
+  --glass-deep:rgba(7,13,23,.72);
+  --glass-highlight:rgba(255,255,255,.22);
+  --glass-blue:rgba(105,166,255,.34);
+  --glass-shadow:0 18px 48px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.18),inset 0 -1px 0 rgba(255,255,255,.035);
+  --glass-control-shadow:0 8px 22px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.2),inset 0 -8px 18px rgba(0,0,0,.1);
+}
+
+button,input,select,dialog,.device-card,.device-dock,.file-list,.drop-zone,.empty-orbit{border:0}
+button{letter-spacing:0;transition:transform .18s ease,background-color .18s ease,box-shadow .18s ease,color .18s ease,opacity .18s ease}
+button:not(:disabled):active{transform:scale(.96)}
+button:focus-visible,input:focus-visible,select:focus-visible,.session-viewer:focus-visible{outline:0;box-shadow:0 0 0 2px rgba(255,255,255,.48),var(--glass-control-shadow)}
+
+.device-card{
+  border:0;
+  border-radius:8px;
+  background:linear-gradient(145deg,rgba(45,68,99,.48),rgba(12,21,34,.64) 52%,rgba(5,10,18,.76));
+  backdrop-filter:blur(24px) saturate(155%);
+  -webkit-backdrop-filter:blur(24px) saturate(155%);
+  box-shadow:0 34px 90px rgba(0,0,0,.55),inset 0 1px 0 var(--glass-highlight),inset 1px 0 0 rgba(255,255,255,.07),inset 0 -1px 0 rgba(255,255,255,.035);
+}
+.device-card::after{
+  content:"";
+  position:absolute;
+  z-index:5;
+  inset:0;
+  border-radius:inherit;
+  pointer-events:none;
+  background:linear-gradient(135deg,rgba(255,255,255,.18),transparent 16%,transparent 72%,rgba(111,166,241,.06));
+  opacity:.72;
+}
+.device-card.center-card{border:0;box-shadow:0 42px 110px rgba(0,0,0,.62),0 0 55px rgba(93,151,239,.18),inset 0 1px 0 rgba(255,255,255,.29),inset 1px 0 0 rgba(255,255,255,.09),inset 0 -1px 0 rgba(255,255,255,.04)}
+.device-card.streaming-card{background:#05080d;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:0 38px 100px rgba(0,0,0,.68),0 0 52px rgba(83,141,230,.16)}
+.device-card.streaming-card::after{display:none}
+.card-topline{border:0;background:linear-gradient(180deg,rgba(255,255,255,.06),transparent)}
+.card-preview{border:0;background:linear-gradient(155deg,rgba(104,154,224,.13),rgba(5,11,20,.16))}
+.card-footer{border:0;background:linear-gradient(0deg,rgba(0,0,0,.14),transparent)}
+
+.device-dock{
+  border:0;
+  border-radius:20px;
+  box-shadow:0 22px 65px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.2),inset 1px 0 0 rgba(255,255,255,.06),inset 0 -1px 0 rgba(255,255,255,.035);
+}
+.device-dock-glass{
+  border:0;
+  border-radius:inherit;
+  background:linear-gradient(145deg,rgba(39,59,86,.52),rgba(7,13,23,.68));
+  backdrop-filter:blur(26px) saturate(165%);
+  -webkit-backdrop-filter:blur(26px) saturate(165%);
+}
+.device-status-row,.quality-controls,.concurrency-controls{border:0}
+.device-status-row{margin:4px 0 8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.045);box-shadow:inset 0 1px 0 rgba(255,255,255,.09)}
+.control-group{padding:4px;border-radius:12px;background:rgba(255,255,255,.025)}
+.quality-controls,.concurrency-controls{padding-right:4px}
+
+button{
+  border:0!important;
+  border-radius:999px!important;
+  color:#fff!important;
+  background:linear-gradient(180deg,rgba(255,255,255,.105),rgba(255,255,255,.025) 48%,rgba(255,255,255,.055))!important;
+  backdrop-filter:blur(24px) saturate(125%);
+  -webkit-backdrop-filter:blur(24px) saturate(125%);
+  box-shadow:0 9px 26px rgba(0,0,0,.26),inset 0 1.5px 0 rgba(255,255,255,.42),inset 1px 0 0 rgba(255,255,255,.12),inset 0 -10px 20px rgba(255,255,255,.025)!important;
+}
+button:not(:disabled):hover{
+  color:#fff!important;
+  background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.045) 48%,rgba(255,255,255,.085))!important;
+  box-shadow:0 12px 30px rgba(0,0,0,.3),inset 0 1.5px 0 rgba(255,255,255,.58),inset 1px 0 0 rgba(255,255,255,.18),inset 0 -10px 20px rgba(255,255,255,.04)!important;
+  transform:translateY(-1px);
+}
+button:disabled{opacity:.48}
+
+.command-select,.control-text,.package-input,.quality-controls select,.quality-controls input,.concurrency-controls input,.dock-settings select,.dock-settings input,.pair-code-label input,.form-grid input,.form-grid select{
+  border:0;
+  color:#f0f5fc;
+  background:rgba(5,11,20,.42);
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.11),inset 0 -8px 20px rgba(0,0,0,.13),0 6px 16px rgba(0,0,0,.12);
+}
+select option{background:#101927;color:#edf4ff}
+
+.pair-dialog,.scan-dialog,.feature-dialog{
+  border:0;
+  border-radius:20px;
+  color:#edf4ff;
+  background:linear-gradient(145deg,rgba(42,62,88,.78),rgba(8,15,26,.88));
+  backdrop-filter:blur(30px) saturate(155%);
+  -webkit-backdrop-filter:blur(30px) saturate(155%);
+  box-shadow:0 34px 120px rgba(0,0,0,.72),inset 0 1px 0 rgba(255,255,255,.24),inset 1px 0 0 rgba(255,255,255,.07),inset 0 -1px 0 rgba(255,255,255,.04);
+}
+.pair-dialog::backdrop,.scan-dialog::backdrop,.feature-dialog::backdrop{background:rgba(1,4,9,.68);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.dialog-close{color:#edf5ff}
+.file-list{border:0;padding:4px;display:grid;gap:4px;background:rgba(3,8,15,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.file-entry{border:0;border-radius:6px;background:rgba(255,255,255,.035)}
+.file-entry+.file-entry{box-shadow:none}
+.directory-entry,.file-breadcrumb button,.drop-zone button{border:0;background:transparent;box-shadow:none;color:#b9d7ff}
+.drop-zone{border:0;background:rgba(5,12,22,.36);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 10px 28px rgba(0,0,0,.16)}
+.drop-zone.drag-over{border:0;background:rgba(71,130,210,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 0 30px rgba(92,157,243,.14)}
+.scan-radar{border:0;background:radial-gradient(circle,rgba(120,169,238,.16) 0 5%,transparent 6% 42%,rgba(86,122,163,.16) 43% 46%,transparent 47%);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 36px rgba(91,151,238,.12)}
+.scan-progress-track{background:rgba(1,6,13,.4);box-shadow:inset 0 1px 4px rgba(0,0,0,.28)}
+.empty-orbit{border:0;background:rgba(255,255,255,.055);box-shadow:0 16px 44px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.2),0 0 42px rgba(66,115,179,.2)}
+.screen-stage{border:0}
+input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
+
+@media(prefers-reduced-transparency:reduce){
+  button,.device-card,.device-dock-glass,.pair-dialog,.scan-dialog,.feature-dialog{backdrop-filter:none;-webkit-backdrop-filter:none}
+  .device-card{background:#101a28}.device-dock-glass{background:#0d1622f5}
+}

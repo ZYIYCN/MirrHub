@@ -41,6 +41,8 @@ func (s *Service) testEmailSettings(w http.ResponseWriter, _ *http.Request) {
 func (s *Service) startMonitoring() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.monitorCancel = cancel
+	go s.monitorConnections(ctx)
+	go s.monitorDeviceStatus(ctx)
 	go s.monitorDevices(ctx)
 }
 

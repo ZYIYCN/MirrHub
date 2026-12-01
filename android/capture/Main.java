@@ -18,7 +18,9 @@ public final class Main {
     private static final int INFO_TRY_AGAIN_LATER = -1;
     private static final int INFO_OUTPUT_FORMAT_CHANGED = -2;
     private static final int INFO_OUTPUT_BUFFERS_CHANGED = -3;
+    private static final int FLAG_KEY_FRAME = 1;
     private static final int FLAG_CODEC_CONFIG = 2;
+    private static final byte[] ANNEX_B_START_CODE = new byte[] {0, 0, 0, 1};
     private static Object shellContext;
 
     private Main() {
@@ -132,10 +134,6 @@ public final class Main {
             // separate encoder hint only when the user requests an FPS limit.
             setInteger.invoke(format, "frame-rate", 60);
             setInteger.invoke(format, "i-frame-interval", 1);
-            // EasyPhone transports AVC through WebRTC. Pin the encoder to the
-            // broadly supported Baseline profile advertised in the SDP instead
-            // of allowing OEM codecs to silently choose High profile.
-            setIntegerIfAvailable(formatClass, format, "profile", 1);
             setIntegerIfAvailable(formatClass, format, "color-range", 2);
             setLongIfAvailable(formatClass, format, "repeat-previous-frame-after", 100000L);
             if (sdkInt() >= 23) {
@@ -147,9 +145,6 @@ public final class Main {
             if (maxFps > 0) {
                 setFloatIfAvailable(formatClass, format, "max-fps-to-encoder", (float) maxFps);
             }
-            setIntegerIfAvailable(formatClass, format, "prepend-sps-pps-to-idr-frames", 1);
-            setIntegerIfAvailable(formatClass, format, "max-bframes", 0);
-
             int encodeFlag = codecClass.getField("CONFIGURE_FLAG_ENCODE").getInt(null);
             codecClass.getMethod("configure", formatClass, Class.forName("android.view.Surface"),
                     Class.forName("android.media.MediaCrypto"), int.class)
@@ -406,6 +401,7 @@ public final class Main {
         Field ptsField = bufferInfoClass.getField("presentationTimeUs");
         boolean firstVideoBufferLogged = false;
         int encodedFrameCount = 0;
+        byte[] codecConfig = new byte[0];
 
         while (!Thread.currentThread().isInterrupted()) {
             int index = (Integer) dequeue.invoke(codec, bufferInfo, 100000L);
@@ -414,7 +410,11 @@ public final class Main {
             }
             if (index == INFO_OUTPUT_FORMAT_CHANGED) {
                 Object format = codecClass.getMethod("getOutputFormat").invoke(codec);
+                codecConfig = readCodecConfig(format);
                 System.err.println(TAG + ": encoder output format: " + format);
+                if (codecConfig.length > 0) {
+                    System.err.println(TAG + ": cached AVC parameter sets, bytes=" + codecConfig.length);
+                }
                 System.err.flush();
                 continue;
             }
@@ -441,8 +441,11 @@ public final class Main {
                     buffer.limit(offset + size);
                     byte[] bytes = new byte[size];
                     buffer.get(bytes);
+                    if ((flags & FLAG_KEY_FRAME) != 0 && codecConfig.length > 0) {
+                        bytes = concatenate(codecConfig, bytes);
+                    }
                     ByteBuffer packetHeader = ByteBuffer.allocate(16);
-                    packetHeader.putInt(size);
+                    packetHeader.putInt(bytes.length);
                     long presentationTimeUs = ptsField.getLong(bufferInfo);
                     packetHeader.putLong(presentationTimeUs);
                     packetHeader.putInt(flags);
@@ -461,6 +464,47 @@ public final class Main {
                 releaseOutputBuffer.invoke(codec, index, false);
             }
         }
+    }
+
+    private static byte[] readCodecConfig(Object format) {
+        try {
+            Method getByteBuffer = format.getClass().getMethod("getByteBuffer", String.class);
+            byte[] sps = asAnnexB(copyRemaining((ByteBuffer) getByteBuffer.invoke(format, "csd-0")));
+            byte[] pps = asAnnexB(copyRemaining((ByteBuffer) getByteBuffer.invoke(format, "csd-1")));
+            return concatenate(sps, pps);
+        } catch (Throwable error) {
+            System.err.println(TAG + ": AVC parameter sets unavailable: " + error);
+            return new byte[0];
+        }
+    }
+
+    private static byte[] copyRemaining(ByteBuffer buffer) {
+        if (buffer == null) {
+            return new byte[0];
+        }
+        ByteBuffer copy = buffer.duplicate();
+        byte[] bytes = new byte[copy.remaining()];
+        copy.get(bytes);
+        return bytes;
+    }
+
+    private static byte[] asAnnexB(byte[] data) {
+        if (data.length == 0 || hasAnnexBStartCode(data)) {
+            return data;
+        }
+        return concatenate(ANNEX_B_START_CODE, data);
+    }
+
+    private static boolean hasAnnexBStartCode(byte[] data) {
+        return data.length >= 3 && data[0] == 0 && data[1] == 0
+                && (data[2] == 1 || (data.length >= 4 && data[2] == 0 && data[3] == 1));
+    }
+
+    private static byte[] concatenate(byte[] first, byte[] second) {
+        byte[] result = new byte[first.length + second.length];
+        System.arraycopy(first, 0, result, 0, first.length);
+        System.arraycopy(second, 0, result, first.length, second.length);
+        return result;
     }
 
     private static String hexPrefix(byte[] bytes) {
