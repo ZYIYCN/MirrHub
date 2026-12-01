@@ -3,6 +3,7 @@ package adb
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -19,6 +20,12 @@ type Device struct {
 type Client struct {
 	path      string
 	helperJar string
+}
+
+type MDNSService struct {
+	Name     string `json:"name"`
+	Endpoint string `json:"endpoint"`
+	Kind     string `json:"kind"`
 }
 
 func New(path, helperJar string) *Client { return &Client{path: path, helperJar: helperJar} }
@@ -53,6 +60,83 @@ func (c *Client) List(ctx context.Context) ([]Device, error) {
 		devices = append(devices, device)
 	}
 	return devices, nil
+}
+
+func (c *Client) Discover(ctx context.Context) ([]MDNSService, error) {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, c.path, "mdns", "services").CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("adb mdns services failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return parseMDNSServices(string(output)), nil
+}
+
+func parseMDNSServices(output string) []MDNSService {
+	var services []MDNSService
+	seen := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		name, endpoint := fields[0], fields[len(fields)-1]
+		if !strings.HasPrefix(name, "_adb-tls-pairing._tcp") && !strings.HasPrefix(name, "_adb-tls-connect._tcp") {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(endpoint); err != nil {
+			continue
+		}
+		if seen[name+"|"+endpoint] {
+			continue
+		}
+		seen[name+"|"+endpoint] = true
+		kind := "connect"
+		if strings.HasPrefix(name, "_adb-tls-pairing._tcp") {
+			kind = "pairing"
+		}
+		services = append(services, MDNSService{Name: name, Endpoint: endpoint, Kind: kind})
+	}
+	return services
+}
+
+func (c *Client) Pair(ctx context.Context, endpoint, code string) error {
+	if _, _, err := net.SplitHostPort(endpoint); err != nil {
+		return fmt.Errorf("invalid ADB pairing endpoint")
+	}
+	code = strings.TrimSpace(code)
+	if len(code) < 4 || len(code) > 12 {
+		return fmt.Errorf("pairing code must contain 4 to 12 digits")
+	}
+	for _, char := range code {
+		if char < '0' || char > '9' {
+			return fmt.Errorf("pairing code must contain only digits")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, c.path, "pair", endpoint, code).CombinedOutput()
+	if err != nil || !strings.Contains(strings.ToLower(string(output)), "successfully paired") {
+		return fmt.Errorf("ADB pairing failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func (c *Client) Connect(ctx context.Context, endpoint string) error {
+	if _, _, err := net.SplitHostPort(endpoint); err != nil {
+		return fmt.Errorf("invalid ADB connect endpoint")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, c.path, "connect", endpoint).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ADB connect failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	message := strings.ToLower(string(output))
+	if strings.Contains(message, "failed") || strings.Contains(message, "cannot") {
+		return fmt.Errorf("ADB connect failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
 }
 
 func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, maxSize, bitrate, maxFPS int) (*exec.Cmd, func(), error) {

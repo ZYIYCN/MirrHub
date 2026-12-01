@@ -32,6 +32,8 @@ type Config struct {
 	Bitrate      int
 	MaxFPS       int
 	SettingsPath string
+	PairedPath   string
+	EmailPath    string
 	UDPMin       uint16
 	UDPMax       uint16
 	ICEHost      string
@@ -40,12 +42,17 @@ type Config struct {
 }
 
 type Service struct {
-	cfg      Config
-	api      *webrtc.API
-	settings *SettingsStore
-	mu       sync.RWMutex
-	sessions map[string]*session
-	closed   bool
+	cfg              Config
+	api              *webrtc.API
+	settings         *SettingsStore
+	paired           *PairedStore
+	email            *EmailStore
+	mu               sync.RWMutex
+	connectMu        sync.Mutex
+	lastConnectCheck time.Time
+	sessions         map[string]*session
+	closed           bool
+	monitorCancel    context.CancelFunc
 }
 
 type session struct {
@@ -98,12 +105,24 @@ func New(cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{
+	pairedStore, err := NewPairedStore(cfg.PairedPath)
+	if err != nil {
+		return nil, err
+	}
+	emailStore, err := NewEmailStore(cfg.EmailPath)
+	if err != nil {
+		return nil, err
+	}
+	service := &Service{
 		cfg:      cfg,
 		api:      webrtc.NewAPI(webrtc.WithSettingEngine(webrtcSettings)),
 		settings: settingsStore,
+		paired:   pairedStore,
+		email:    emailStore,
 		sessions: make(map[string]*session),
-	}, nil
+	}
+	service.startMonitoring()
+	return service, nil
 }
 
 func (s *Service) Handler() http.Handler {
@@ -111,8 +130,19 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /", s.index)
 	mux.HandleFunc("GET /assets/{name}", s.asset)
 	mux.HandleFunc("GET /api/devices", s.devices)
+	mux.HandleFunc("POST /api/scan", s.scanDevices)
+	mux.HandleFunc("POST /api/pair", s.pairDevice)
 	mux.HandleFunc("GET /api/devices/{serial}/settings", s.getDeviceSettings)
 	mux.HandleFunc("PUT /api/devices/{serial}/settings", s.putDeviceSettings)
+	mux.HandleFunc("GET /api/devices/{serial}/status", s.deviceStatus)
+	mux.HandleFunc("GET /api/devices/{serial}/files", s.phoneFiles)
+	mux.HandleFunc("GET /api/devices/{serial}/files/download", s.downloadPhoneFile)
+	mux.HandleFunc("POST /api/devices/{serial}/files/upload", s.uploadPhoneFile)
+	mux.HandleFunc("POST /api/devices/{serial}/install", s.installAPK)
+	mux.HandleFunc("POST /api/devices/{serial}/intent", s.startSystemIntent)
+	mux.HandleFunc("GET /api/notifications/email", s.getEmailSettings)
+	mux.HandleFunc("PUT /api/notifications/email", s.putEmailSettings)
+	mux.HandleFunc("POST /api/notifications/email/test", s.testEmailSettings)
 	mux.HandleFunc("POST /api/sessions", s.createSession)
 	mux.HandleFunc("GET /api/sessions/{id}", s.getSession)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.deleteSession)
@@ -127,6 +157,9 @@ func (s *Service) Close() {
 		return
 	}
 	s.closed = true
+	if s.monitorCancel != nil {
+		s.monitorCancel()
+	}
 	sessions := make([]*session, 0, len(s.sessions))
 	for _, current := range s.sessions {
 		sessions = append(sessions, current)
@@ -153,11 +186,15 @@ func (s *Service) index(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name != "app.js" && name != "style.css" {
+	if name != "app.js" && name != "style.css" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := s.cfg.WebFiles.ReadFile(name)
+	file := name
+	if name == "three.module.js" || name == "three.core.js" || name == "CSS3DRenderer.js" {
+		file = "vendor/" + name
+	}
+	data, err := s.cfg.WebFiles.ReadFile(file)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -172,6 +209,7 @@ func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) devices(w http.ResponseWriter, r *http.Request) {
+	go s.autoConnectPaired(context.Background())
 	devices, err := s.cfg.ADB.List(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "devices": []adb.Device{}})
@@ -199,7 +237,7 @@ func (s *Service) devices(w http.ResponseWriter, r *http.Request) {
 			s.closeSession(current)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
+	writeJSON(w, http.StatusOK, map[string]any{"devices": s.deviceCards(devices, nil)})
 }
 
 func (s *Service) getDeviceSettings(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,7 @@
 services:
   easyphone:
+    network_mode: host
+    ports: !reset []
     volumes:
       - /dev/bus/usb:/dev/bus/usb
     device_cgroup_rules:

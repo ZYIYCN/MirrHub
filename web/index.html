@@ -3,80 +3,49 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1018">
-  <title>EasyPhone</title>
+  <meta name="theme-color" content="#080b12">
+  <title>EasyPhone · Device Gallery</title>
   <link rel="stylesheet" href="/assets/style.css">
+  <script type="importmap">
+    {"imports":{"three":"/assets/three.module.js","three/addons/renderers/CSS3DRenderer.js":"/assets/CSS3DRenderer.js"}}
+  </script>
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar">
-      <div class="brand"><span class="brand-mark">E</span><span>EasyPhone</span></div>
-      <div class="sidebar-heading"><span>USB 设备</span><span id="device-count" class="count">0</span></div>
-      <div id="device-list" class="device-list" aria-live="polite"></div>
-      <div class="sidebar-footer"><span class="pulse"></span><span id="service-status">正在连接服务</span></div>
-    </aside>
-    <main class="main-panel">
-      <header class="topbar">
-        <div><div class="eyebrow">设备控制台</div><h1 id="page-title">手机投屏</h1></div>
-        <div class="topbar-right"><span class="lan-badge"><span class="green-dot"></span>局域网</span><button id="refresh-button" class="icon-button" title="刷新设备" aria-label="刷新设备">⟳</button></div>
-      </header>
-      <section id="empty-state" class="empty-state">
-        <div class="empty-illustration"><div class="phone-outline"><div class="phone-screen"><span class="screen-glow"></span><span class="screen-line"></span><span class="screen-line short"></span></div><span class="phone-home"></span></div><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span></div>
-        <h2>选择一台手机开始投屏</h2>
-        <p>连接并授权的 Android 手机会显示在左侧列表中。点击设备即可查看实时画面。</p>
-        <div class="hint"><span class="hint-icon">i</span><span>首次连接请在手机上开启 USB 调试并允许此电脑进行调试</span></div>
-      </section>
-      <section id="viewer-state" class="viewer-state hidden">
-        <div class="viewer-heading"><div><div class="eyebrow">正在查看</div><h2 id="viewer-device-name">Android 手机</h2></div><div class="viewer-actions"><span id="stream-badge" class="stream-badge"><span class="green-dot"></span>连接中</span><button id="stop-button" class="stop-button">关闭投屏</button></div></div>
-        <div class="stream-settings">
-          <label><span>分辨率</span><select id="setting-max-size"><option value="0">原始分辨率</option><option value="1920">长边 1920</option><option value="1600">长边 1600</option><option value="1280">长边 1280</option><option value="720">长边 720</option></select></label>
-          <label><span>码率</span><span class="bitrate-input"><input id="setting-bitrate" type="number" min="0.5" max="50" step="0.5" inputmode="decimal"><span>Mbps</span></span></label>
-          <label><span>帧率</span><select id="setting-max-fps"><option value="0">不限制</option><option value="60">60 FPS</option><option value="30">30 FPS</option><option value="24">24 FPS</option><option value="15">15 FPS</option></select></label>
-          <button id="save-settings-button" class="save-settings-button">保存并重启</button>
-          <span id="settings-status" class="settings-status" aria-live="polite"></span>
+  <main class="console-shell">
+    <section id="gallery-viewport" class="gallery-viewport" aria-label="设备卡片，可左右滑动">
+      <div id="gallery-root" class="gallery-root"></div>
+      <div id="gallery-empty" class="gallery-empty"><div class="empty-orbit">⌁</div><h2>还没有发现设备</h2><p>打开 Android「无线调试」，然后在底部控制台扫描。</p></div>
+      <div class="gallery-edge edge-left"></div><div class="gallery-edge edge-right"></div>
+    </section>
+    <section id="device-dock" class="device-dock hidden">
+      <div class="dock-heading"><div><div class="eyebrow">CENTER DEVICE</div><h2 id="viewer-device-name">选择设备</h2></div><div class="dock-state"><button id="scan-button" class="scan-button"><span>⌕</span>扫描局域网</button><span id="stream-badge" class="stream-badge"><i class="green-dot"></i>未投屏</span><button id="stop-button" class="stop-button hidden">关闭投屏</button></div></div>
+      <div class="device-status-row" aria-label="手机状态">
+        <span>CPU <b id="status-cpu">—</b></span><span>内存 <b id="status-memory">—</b></span><span>电量 <b id="status-battery">—</b></span><span>Wi‑Fi <b id="status-wifi">—</b></span><span>流量 <b id="status-mobile">—</b></span><span>SIM <b id="status-sim">—</b></span><span>画面链路 <b id="status-latency">—</b></span>
+      </div>
+      <div class="control-toolbar" aria-label="手机操作">
+        <div class="control-group quality-controls">
+          <label>分辨率<select id="setting-max-size"><option value="0">原始</option><option value="1920">1920</option><option value="1600">1600</option><option value="1280">1280</option><option value="720">720</option></select></label>
+          <label>码率<input id="setting-bitrate" type="number" min="0.5" max="50" step="0.5" inputmode="decimal"><small>Mbps</small></label>
+          <label>帧率<select id="setting-max-fps"><option value="0">不限制</option><option value="60">60</option><option value="30">30</option><option value="24">24</option><option value="15">15</option></select></label>
+          <button id="save-settings-button" class="command-button">保存画质</button><span id="settings-status" class="settings-status">选择设备</span>
         </div>
-        <div class="control-toolbar" aria-label="手机控制">
-          <div class="control-group nav-controls">
-            <button type="button" class="control-button" data-keycode="4" title="返回" aria-label="返回">←</button>
-            <button type="button" class="control-button" data-keycode="3" title="主页" aria-label="主页">○</button>
-            <button type="button" class="control-button" data-keycode="187" title="最近任务" aria-label="最近任务">□</button>
-            <button type="button" class="control-button" data-keycode="24" title="增大音量" aria-label="增大音量">＋</button>
-            <button type="button" class="control-button" data-keycode="25" title="减小音量" aria-label="减小音量">−</button>
-            <button type="button" class="control-button" data-keycode="26" title="电源键" aria-label="电源键">⏻</button>
-            <button type="button" id="rotate-button" class="control-button" title="旋转屏幕" aria-label="旋转屏幕">↻</button>
-            <select id="system-command" class="command-select" title="系统操作" aria-label="系统操作">
-              <option value="">系统操作</option>
-              <option value="notifications">通知栏</option>
-              <option value="quick-settings">快捷设置</option>
-              <option value="collapse-panels">收起面板</option>
-              <option value="screen-on">点亮屏幕</option>
-              <option value="screen-off">关闭屏幕</option>
-              <option value="key:82">菜单键</option>
-              <option value="key:164">静音键</option>
-              <option value="hard-keyboard">实体键盘设置</option>
-              <option value="reset-video">重建视频</option>
-            </select>
-          </div>
-          <div class="control-group text-controls">
-            <input id="control-text" class="control-text" type="text" autocomplete="off" placeholder="输入文本或剪贴板内容" aria-label="文本或剪贴板内容">
-            <button type="button" id="type-text-button" class="command-button">输入</button>
-            <button type="button" id="paste-text-button" class="command-button">粘贴</button>
-            <button type="button" id="copy-device-button" class="command-button">复制</button>
-            <button type="button" id="cut-device-button" class="command-button">剪切</button>
-            <button type="button" id="read-clipboard-button" class="command-button">读取</button>
-          </div>
-          <div class="control-group app-controls">
-            <input id="app-package" class="package-input" type="text" autocomplete="off" spellcheck="false" placeholder="com.android.settings" aria-label="Android 应用包名">
-            <button type="button" id="start-app-button" class="command-button">启动应用</button>
-            <span id="control-status" class="control-status" aria-live="polite">控制通道连接中</span>
-          </div>
+        <div class="control-group nav-controls"><button type="button" class="control-button" data-keycode="4" title="返回">←</button><button type="button" class="control-button" data-keycode="3" title="主页">○</button><button type="button" class="control-button" data-keycode="187" title="最近任务">□</button><button type="button" class="control-button" data-keycode="24" title="增大音量">＋</button><button type="button" class="control-button" data-keycode="25" title="减小音量">−</button><button type="button" class="control-button" data-keycode="26" title="电源键">⏻</button><button type="button" id="rotate-button" class="control-button" title="旋转屏幕">↻</button>
+          <select id="system-command" class="command-select" aria-label="系统操作"><option value="">系统操作</option><option value="notifications">通知栏</option><option value="quick-settings">快捷设置</option><option value="collapse-panels">收起面板</option><option value="screen-on">点亮屏幕</option><option value="screen-off">关闭屏幕</option><option value="key:82">菜单键</option><option value="key:164">静音键</option><option value="hard-keyboard">实体键盘设置</option><option value="reset-video">重建视频</option></select>
         </div>
-        <div class="screen-stage" tabindex="0" aria-label="手机触控区域"><video id="screen-video" autoplay playsinline muted></video><div id="video-overlay" class="video-overlay"><span class="loader"></span><span id="video-message">正在启动手机画面…</span></div><div class="stage-corner top-left"></div><div class="stage-corner top-right"></div><div class="stage-corner bottom-left"></div><div class="stage-corner bottom-right"></div></div>
-        <div class="viewer-footnote"><span>实时画面</span><span id="stream-resolution">等待视频流</span></div>
-      </section>
-      <footer class="main-footer"><span>EasyPhone · 私有部署的 Android 投屏</span><span>仅在可信局域网内使用</span></footer>
-    </main>
-  </div>
-  <script src="/assets/app.js" defer></script>
+        <div class="control-group text-controls"><input id="control-text" class="control-text" type="text" autocomplete="off" placeholder="输入文本或剪贴板内容"><button type="button" id="type-text-button" class="command-button">输入</button><button type="button" id="paste-text-button" class="command-button">粘贴</button><button type="button" id="copy-device-button" class="command-button">复制</button><button type="button" id="cut-device-button" class="command-button">剪切</button><button type="button" id="read-clipboard-button" class="command-button">读取</button></div>
+        <div class="control-group app-controls"><input id="app-package" class="package-input" type="text" autocomplete="off" spellcheck="false" placeholder="com.android.settings"><button type="button" id="start-app-button" class="command-button">启动应用</button><span id="control-status" class="control-status">控制通道未连接</span></div>
+        <div class="control-group extra-controls"><button type="button" class="command-button" data-intent="call">☎ 通话</button><button type="button" class="command-button" data-intent="sms">✉ 短信</button><button type="button" class="command-button" data-intent="settings">⚙ 设置</button><button type="button" id="email-open" class="command-button">邮件通知</button><button type="button" id="install-open" class="command-button">安装 APK</button><button type="button" id="transfer-open" class="command-button">文件传输</button><button type="button" id="files-open" class="command-button">文件管理</button></div>
+      </div>
+    </section>
+    <div id="screen-stage" class="screen-stage hidden" tabindex="0" aria-label="手机触控区域"><video id="screen-video" autoplay playsinline muted></video><div id="video-overlay" class="video-overlay"><span class="loader"></span><span id="video-message">正在连接手机并启动实时画面…</span></div></div>
+    <span id="stream-resolution" hidden></span>
+    <span id="service-status" hidden>ADB 服务连接中</span>
+  </main>
+  <dialog id="pair-dialog" class="pair-dialog"><form method="dialog" id="pair-form"><button class="dialog-close" value="cancel" aria-label="关闭">×</button><div class="eyebrow">ANDROID WIRELESS DEBUGGING</div><h2>配对设备</h2><p id="pair-device-hint">请在手机无线调试页面开启「使用配对码配对设备」</p><label class="pair-code-label">六位配对码<input id="pair-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="000000" required></label><div id="pair-error" class="pair-error" aria-live="polite"></div><div class="dialog-actions"><button class="dialog-cancel" value="cancel">取消</button><button id="pair-submit" class="scan-button" value="default">开始配对</button></div></form></dialog>
+  <dialog id="email-dialog" class="feature-dialog"><form id="email-form"><button type="button" class="dialog-close" data-close-dialog="email-dialog" aria-label="关闭">×</button><div class="eyebrow">EMAIL ALERTS</div><h2>邮件通知</h2><div class="form-grid"><label>SMTP 主机<input name="host" required></label><label>端口<input name="port" type="number" min="1" max="65535" value="587" required></label><label>TLS<select name="tlsMode"><option value="starttls">STARTTLS</option><option value="tls">TLS</option><option value="none">无加密</option></select></label><label>用户名<input name="username" autocomplete="username"></label><label>密码<input name="password" type="password" autocomplete="new-password" placeholder="留空则保留现有密码"></label><label>发件人<input name="from" type="email" required></label><label class="wide">收件人（多个用逗号分隔）<input name="to" required></label></div><div class="notify-options"><label><input name="notifyCall" type="checkbox" checked>来电</label><label><input name="notifySMS" type="checkbox" checked>短信</label><label><input name="notifyOffline" type="checkbox" checked>设备掉线</label></div><p class="dialog-note">免安装模式下，来电和短信检测受 Android 版本及厂商限制。</p><div class="dialog-error" id="email-error" aria-live="polite"></div><div class="dialog-actions"><button type="button" id="email-test" class="dialog-cancel">发送测试邮件</button><button type="submit" class="scan-button">保存配置</button></div></form></dialog>
+  <dialog id="file-dialog" class="feature-dialog file-dialog"><button type="button" class="dialog-close" data-close-dialog="file-dialog" aria-label="关闭">×</button><div class="eyebrow">PHONE SHARED STORAGE</div><h2>文件管理</h2><div id="file-breadcrumb" class="file-breadcrumb"></div><div id="file-list" class="file-list"></div><div id="file-error" class="dialog-error" aria-live="polite"></div></dialog>
+  <dialog id="transfer-dialog" class="feature-dialog"><form id="transfer-form"><button type="button" class="dialog-close" data-close-dialog="transfer-dialog" aria-label="关闭">×</button><div class="eyebrow">PHONE FILE TRANSFER</div><h2>文件传输</h2><div class="drop-zone" id="transfer-drop">拖放文件到这里，或 <button type="button" data-pick="transfer-input">选择文件</button><input id="transfer-input" type="file" multiple hidden></div><div id="transfer-selection" class="selection-list">尚未选择文件</div><p class="dialog-note">目标目录：Downloads/EasyPhoneShare</p><div class="dialog-error" id="transfer-error" aria-live="polite"></div><div class="dialog-actions"><button type="button" data-close-dialog="transfer-dialog" class="dialog-cancel">取消</button><button type="submit" class="scan-button">传输到手机</button></div></form></dialog>
+  <dialog id="install-dialog" class="feature-dialog"><form id="install-form"><button type="button" class="dialog-close" data-close-dialog="install-dialog" aria-label="关闭">×</button><div class="eyebrow">ANDROID PACKAGE</div><h2>安装 APK</h2><div class="drop-zone" id="install-drop">拖放 APK 到这里，或 <button type="button" data-pick="install-input">选择 APK</button><input id="install-input" type="file" accept=".apk,application/vnd.android.package-archive" hidden></div><div id="install-selection" class="selection-list">尚未选择文件</div><div class="dialog-error" id="install-error" aria-live="polite"></div><div class="dialog-actions"><button type="button" data-close-dialog="install-dialog" class="dialog-cancel">取消</button><button type="submit" class="scan-button">安装到选中手机</button></div></form></dialog>
+  <script type="module" src="/assets/app.js"></script>
 </body>
 </html>

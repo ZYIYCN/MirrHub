@@ -54,6 +54,8 @@ func main() {
 		Bitrate:      bitrate,
 		MaxFPS:       maxFPS,
 		SettingsPath: env("EASYPHONE_SETTINGS_PATH", "/var/lib/easyphone/settings.json"),
+		PairedPath:   env("EASYPHONE_PAIRED_PATH", "/var/lib/easyphone/paired.json"),
+		EmailPath:    env("EASYPHONE_EMAIL_PATH", "/var/lib/easyphone/email.json"),
 		UDPMin:       uint16(udpMin),
 		UDPMax:       uint16(udpMax),
 		ICEHost:      iceHost,

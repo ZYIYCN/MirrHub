@@ -11,7 +11,7 @@ The initial design targets `linux/amd64` and `linux/arm64` images. USB passthrou
 ## Run on a Linux Docker host
 
 1. Enable USB debugging on the phone, connect it to the Linux host, and accept the ADB authorization prompt.
-2. From this directory, run `docker compose -f compose.yaml -f compose.linux-usb.yaml up --build -d`.
+2. From this directory, run `docker compose -f compose.yaml -f compose.linux-usb.yaml up --build -d`. The Linux overlay uses host networking so the container can receive Android Wireless debugging's LAN mDNS advertisements. The web UI and WebRTC UDP ports bind directly on the host.
 3. Open `http://<linux-host-ip>:8080` from a browser on the same LAN and click an authorized phone.
 
 Docker must have access to `/dev/bus/usb`. See the [USB passthrough guide](docs/DEVELOPMENT.md#7-linux-docker-usb-passthrough) if no devices appear. Set `EASYPHONE_PASSWORD` in a `.env` file before exposing the page to other people on the LAN. When prompted by the browser, use username `easyphone` and that password.
@@ -55,6 +55,12 @@ Android capture runs in an independently written helper process started over ADB
 After selecting a phone, the viewer exposes per-device resolution, H.264 bitrate, and frame-rate controls. The defaults match scrcpy 5.0.1's quality-oriented behavior: original display size, 8 Mbps video, and no explicit FPS cap (the encoder is configured with a nominal 60 FPS rate). Settings are stored by ADB serial in `/var/lib/easyphone/settings.json` inside the `easyphone-data` Docker volume. They are shared by every LAN browser and survive container recreation; no browser storage is used.
 
 The video surface is also the phone input surface. Mouse, touch, pen, and multi-touch Pointer Events provide clicks, long presses, swipes, and drags; the wheel sends Android scroll events. Right-click is Back and middle-click is Home. When the video surface has keyboard focus, ordinary keys and Ctrl/Cmd+C, X, and V are forwarded to Android. The toolbar provides Back, Home, Recents, volume, power, rotation, notification/quick-settings panels, screen wake/sleep, text and clipboard transfer, hard-keyboard settings, and launching an app by package name. Control travels over an ordered WebRTC DataChannel and is injected by the temporary Android helper; it is not stored in the browser.
+
+The device gallery uses Three.js `CSS3DRenderer` with native DOM cards so video, pairing inputs, and controls remain interactive HTML. Wireless debugging devices are discovered through ADB mDNS. Pair from the card with the one-time code shown by Android; paired endpoints are saved in `/var/lib/easyphone/paired.json` inside `easyphone-data` and automatically reconnected when available.
+
+The selected device's bottom panel also shows ADB-reported CPU, memory, battery, Wi-Fi, mobile-data, and SIM status, plus WebRTC round-trip delay while streaming. The action row can open the system dialer, messaging app, and settings; install a validated APK; transfer files to `Downloads/EasyPhoneShare`; and browse/download files from shared storage. File transfers currently stage through the container's temporary directory and are limited to 2 GiB per request.
+
+SMTP settings are configured in the **邮件通知** dialog and saved to `/var/lib/easyphone/email.json` in the persistent data volume. EasyPhone can email device disconnects and best-effort incoming call/SMS detections. Call/SMS detection uses ADB-visible Android system state and notifications without installing a companion APK, so availability varies by Android version and vendor ROM. Protect the EasyPhone page with `EASYPHONE_PASSWORD` before configuring SMTP credentials.
 
 ## Build for another CPU architecture
 
