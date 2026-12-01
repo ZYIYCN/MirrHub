@@ -365,7 +365,7 @@ func (c *Client) StartSystemIntent(ctx context.Context, serial, intent string) e
 	case "call":
 		args = []string{"am", "start", "-a", "android.intent.action.DIAL"}
 	case "sms":
-		args = []string{"am", "start", "-a", "android.intent.action.SENDTO", "-d", "smsto:"}
+		args = []string{"am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.APP_MESSAGING"}
 	case "settings":
 		args = []string{"am", "start", "-a", "android.settings.SETTINGS"}
 	case "screen-on":

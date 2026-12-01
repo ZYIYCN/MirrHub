@@ -566,27 +566,45 @@ function layoutCarousel() {
   const verticalFOV = THREE.MathUtils.degToRad(carouselCamera.fov);
   carouselCamera.position.z = height / (2 * Math.tan(verticalFOV / 2));
   carouselCamera.updateProjectionMatrix();
-  const spread = carouselSpread(width);
-  carouselObjects.forEach((object, index) => {
-    const offset = index - centerIndex + carouselDragOffset;
+  const continuousCenter = Math.max(0, Math.min(carouselObjects.length - 1, centerIndex - carouselDragOffset));
+  const metrics = carouselObjects.map((object, index) => {
+    const offset = index - continuousCenter;
     const magnitude = Math.abs(offset);
-    const centerProgress = Math.max(0, 1 - magnitude);
-    const shadowProgress = centerProgress * centerProgress * (3 - 2 * centerProgress);
+    const scale = carouselScale(magnitude);
+    const angle = Math.atan(offset * 1.2);
     const session = sessions.get(object.userData.card.serial);
     const aspectRatio = session?.videoAspectRatio || 1080 / 2400;
     const cardWidth = Math.max(120, cardHeight * aspectRatio);
     object.element.style.height = `${cardHeight}px`;
     object.element.style.width = `${Math.round(cardWidth)}px`;
+    object.rotation.set(0, -angle, 0);
+    object.scale.setScalar(scale);
+    // Leave a small safety margin for CSS perspective and borders while
+    // accounting for the narrower projection of cards turned toward center.
+    const projectedFactor = Math.max(0.72, Math.abs(Math.cos(angle)));
+    return {offset, magnitude, scale, halfWidth: cardWidth * scale * projectedFactor / 2};
+  });
+  const gap = Math.max(32, width * 0.025);
+  const minimumSpacing = Math.min(width < 640 ? 290 : 400, Math.max(230, width * 0.3));
+  const spacings = metrics.slice(0, -1).map((metric, index) => Math.max(minimumSpacing, metric.halfWidth + metrics[index + 1].halfWidth + gap));
+  const anchor = Math.min(metrics.length - 1, Math.floor(continuousCenter));
+  const nextAnchor = Math.min(metrics.length - 1, anchor + 1);
+  const progress = continuousCenter - anchor;
+  const rawPositions = new Array(metrics.length).fill(0);
+  for (let index = anchor + 1; index < metrics.length; index++) {
+    rawPositions[index] = rawPositions[index - 1] + spacings[index - 1];
+  }
+  for (let index = anchor - 1; index >= 0; index--) {
+    rawPositions[index] = rawPositions[index + 1] - spacings[index];
+  }
+  const interpolatedCenter = rawPositions[anchor] + (rawPositions[nextAnchor] - rawPositions[anchor]) * progress;
+  carouselObjects.forEach((object, index) => {
+    const {offset, magnitude} = metrics[index];
+    const centerProgress = Math.max(0, 1 - magnitude);
+    const shadowProgress = centerProgress * centerProgress * (3 - 2 * centerProgress);
     // At the center rotation is exactly zero; every card turns continuously
     // with the drag and side cards face inward toward the center.
-    object.rotation.set(0, -Math.atan(offset * 1.2), 0);
-    const scale = magnitude <= 1
-      ? 1 - magnitude * 0.1
-      : magnitude <= 2
-        ? 0.9 - (magnitude - 1) * 0.08
-        : Math.max(0.66, 0.82 - (magnitude - 2) * 0.07);
-    object.scale.setScalar(scale);
-    object.position.set(offset * spread, verticalOffset, -magnitude * 36);
+    object.position.set(rawPositions[index] - interpolatedCenter, verticalOffset, -magnitude * 36);
     object.element.style.boxShadow = [
       `0 ${34 + 8 * shadowProgress}px ${90 + 20 * shadowProgress}px rgba(0,0,0,${0.55 + 0.07 * shadowProgress})`,
       `0 0 ${55 * shadowProgress}px rgba(93,151,239,${0.18 * shadowProgress})`,
@@ -600,10 +618,33 @@ function layoutCarousel() {
   carouselRenderer.render(carouselScene, carouselCamera);
 }
 
+function carouselScale(magnitude) {
+  return magnitude <= 1
+    ? 1 - magnitude * 0.1
+    : magnitude <= 2
+      ? 0.9 - (magnitude - 1) * 0.08
+      : Math.max(0.66, 0.82 - (magnitude - 2) * 0.07);
+}
+
 function carouselSpread(width = galleryViewport.clientWidth) {
-  const centerWidth = carouselObjects[centerIndex]?.element.offsetWidth || 0;
-  const baseSpread = Math.min(width < 640 ? 290 : 400, Math.max(230, width * 0.3));
-  return Math.max(baseSpread, Math.min(width * 0.8, centerWidth * 0.72));
+  const center = carouselObjects[centerIndex];
+  if (!center) return Math.max(230, width * 0.3);
+  const gap = Math.max(32, width * 0.025);
+  const minimumSpacing = Math.min(width < 640 ? 290 : 400, Math.max(230, width * 0.3));
+  const centerHalf = center.element.offsetWidth / 2;
+  const step = neighborIndex => {
+    const neighbor = carouselObjects[neighborIndex];
+    if (!neighbor) return null;
+    const offset = neighborIndex < centerIndex ? -1 : 1;
+    const projectedFactor = Math.max(0.72, Math.abs(Math.cos(Math.atan(offset * 1.2))));
+    const scale = carouselScale(1);
+    return Math.max(minimumSpacing, centerHalf + neighbor.element.offsetWidth * scale * projectedFactor / 2 + gap);
+  };
+  const left = step(centerIndex - 1);
+  const right = step(centerIndex + 1);
+  if (left == null) return right ?? 400;
+  if (right == null) return left;
+  return (left + right) / 2;
 }
 
 function commitCenter(index, view = false) {
