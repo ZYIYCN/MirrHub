@@ -63,6 +63,16 @@ func (c *Client) displayInfo(ctx context.Context, serial string) (displayInfo, e
 	return display, nil
 }
 
+// DisplaySize returns the current logical dimensions of Android's default display.
+// The dimensions change when the device rotates between portrait and landscape.
+func (c *Client) DisplaySize(ctx context.Context, serial string) (int, int, error) {
+	display, err := c.displayInfo(ctx, serial)
+	if err != nil {
+		return 0, 0, err
+	}
+	return display.Width, display.Height, nil
+}
+
 func fitSize(sourceWidth, sourceHeight, maxWidth, maxHeight int) (int, int, error) {
 	if sourceWidth <= 0 || sourceHeight <= 0 {
 		return 0, 0, fmt.Errorf("invalid Android display size %dx%d", sourceWidth, sourceHeight)

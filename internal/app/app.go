@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/easyphone/easyphone/internal/adb"
@@ -578,10 +579,14 @@ func (s *Service) closeSessionBeacon(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) stream(current *session) {
 	packetizer := rtp.NewPacketizer(1200, 0, 0, &codecs.H264Payloader{}, rtp.NewRandomSequencer(), 90000)
-	firstPacket := true
 	for current.ctx.Err() == nil {
 		if s.cfg.Logger != nil {
 			s.cfg.Logger.Printf("session %s for device %s starting EasyPhone Android capture helper (max-size=%d, bitrate=%d, max-fps=%d)", current.id, current.serial, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
+		}
+		displayWidth, displayHeight, displayErr := s.cfg.ADB.DisplaySize(current.ctx, current.serial)
+		if displayErr != nil {
+			s.failSession(current, fmt.Errorf("could not monitor Android display orientation: %w", displayErr))
+			return
 		}
 		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(current.ctx, current.serial, current.id, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
 		if err != nil {
@@ -616,6 +621,33 @@ func (s *Service) stream(current *session) {
 			s.failSession(current, fmt.Errorf("could not start Android capture helper: %w", err))
 			return
 		}
+		var orientationRestart atomic.Bool
+		watchCtx, stopOrientationWatch := context.WithCancel(current.ctx)
+		go func() {
+			ticker := time.NewTicker(1500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-watchCtx.Done():
+					return
+				case <-ticker.C:
+					width, height, err := s.cfg.ADB.DisplaySize(watchCtx, current.serial)
+					if err != nil || (width == displayWidth && height == displayHeight) {
+						continue
+					}
+					orientationRestart.Store(true)
+					current.mu.Lock()
+					current.status = "reconnecting"
+					current.message = "检测到手机屏幕方向变化，正在调整实时画面"
+					current.mu.Unlock()
+					if cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					return
+				}
+			}
+		}()
+		firstPacket := true
 		current.setControlWriter(stdin)
 		s.attachAISessionToBrowser(current)
 		var previousPTS int64
@@ -659,6 +691,7 @@ func (s *Service) stream(current *session) {
 			_ = stdin.Close()
 		}
 		waitErr := cmd.Wait()
+		stopOrientationWatch()
 		current.clearControlWriter(stdin)
 		_ = stdin.Close()
 		cleanup()
@@ -667,6 +700,11 @@ func (s *Service) stream(current *session) {
 		}
 		if current.ctx.Err() != nil {
 			return
+		}
+		if orientationRestart.Load() {
+			firstPacket = true
+			previousPTS = 0
+			continue
 		}
 		if streamErr != nil && !errors.Is(streamErr, context.Canceled) {
 			if details := strings.TrimSpace(captureStderr.String()); details != "" {

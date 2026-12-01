@@ -235,11 +235,15 @@ input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
   .device-settings-sections{grid-template-columns:1fr}
 }
 
-/* Device card headers match the preview surface; center actions stay icon-only. */
+/* Device cards use one solid surface; internal regions do not add color. */
 .dock-device-summary{display:grid;gap:5px;min-width:0}
 .dock-device-summary h2{margin:0}
-.device-card{transition:border-color .25s}
-.device-card .card-topline{background:linear-gradient(155deg,rgba(104,154,224,.13),rgba(5,11,20,.16))}
+.device-card{background:#101924;transition:border-color .25s}
+.device-card::after{display:none}
+.device-card:not(.streaming-card) .card-topline,
+.device-card:not(.streaming-card) .card-preview,
+.device-card:not(.streaming-card) .card-footer{background:transparent}
+.device-card:not(.streaming-card) .card-preview::before{display:none;background:transparent}
 .device-card .view-card-action,
 .device-card .view-card-action:not(:disabled):hover{
   color:#102038!important;
