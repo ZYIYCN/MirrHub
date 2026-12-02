@@ -1,24 +1,28 @@
+name: mirrhub
+
 services:
-  easyphone:
+  mirrhub:
     build: .
-    image: easyphone:local
-    container_name: easyphone
+    image: mirrhub:local
+    container_name: mirrhub
     restart: unless-stopped
     ports:
       - "8080:8080/tcp"
       - "40000-40127:40000-40127/udp"
     volumes:
-      - easyphone-adb:/root/.android
-      - easyphone-data:/var/lib/easyphone
+      - mirrhub-adb:/root/.android
+      - mirrhub-data:/var/lib/mirrhub
     environment:
-      EASYPHONE_HTTP_ADDR: "0.0.0.0:8080"
-      EASYPHONE_MAX_SESSIONS: "12"
-      EASYPHONE_PASSWORD: "${EASYPHONE_PASSWORD:-}"
-      EASYPHONE_MCP_TOKEN: "${EASYPHONE_MCP_TOKEN:-}"
-      EASYPHONE_WEBRTC_UDP_MIN: "40000"
-      EASYPHONE_WEBRTC_UDP_MAX: "40127"
-      EASYPHONE_ICE_HOST_CANDIDATE: "${EASYPHONE_ICE_HOST_CANDIDATE:-}"
+      MIRRHUB_HTTP_ADDR: "0.0.0.0:8080"
+      MIRRHUB_MAX_SESSIONS: "12"
+      MIRRHUB_PASSWORD: "${MIRRHUB_PASSWORD:-}"
+      MIRRHUB_MCP_TOKEN: "${MIRRHUB_MCP_TOKEN:-}"
+      MIRRHUB_WEBRTC_UDP_MIN: "40000"
+      MIRRHUB_WEBRTC_UDP_MAX: "40127"
+      MIRRHUB_ICE_HOST_CANDIDATE: "${MIRRHUB_ICE_HOST_CANDIDATE:-}"
 
 volumes:
-  easyphone-adb:
-  easyphone-data:
+  mirrhub-adb:
+    name: mirrhub-adb
+  mirrhub-data:
+    name: mirrhub-data

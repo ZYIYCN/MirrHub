@@ -1,4 +1,4 @@
-package com.easyphone.capture;
+package com.mirrhub.capture;
 
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -18,7 +18,7 @@ import java.util.Set;
  * onto a MediaCodec input surface and writes the encoded Annex-B stream to stdout.
  */
 public final class Main {
-    private static final String TAG = "EasyPhoneCapture";
+    private static final String TAG = "MirrHubCapture";
     private static final String MIME_AVC = "video/avc";
     private static final int COLOR_FORMAT_SURFACE = 0x7f000789;
     private static final int INFO_TRY_AGAIN_LATER = -1;
@@ -177,7 +177,7 @@ public final class Main {
             } catch (Throwable displayManagerError) {
                 try {
                     displayToken = surfaceControl.getMethod("createDisplay", String.class, boolean.class)
-                            .invoke(null, "EasyPhone", false);
+                            .invoke(null, "MirrHub", false);
                     Object sourceRect = rectClass.getConstructor(int.class, int.class, int.class, int.class)
                             .newInstance(0, 0, sourceWidth, sourceHeight);
                     Object outputRect = rectClass.getConstructor(int.class, int.class, int.class, int.class)
@@ -203,7 +203,7 @@ public final class Main {
 
             codecClass.getMethod("start").invoke(codec);
             codecStarted = true;
-            displayWatcher = new DisplayWatcher(context, videoOutput);
+            displayWatcher = new DisplayWatcher(context, videoOutput, sourceWidth, sourceHeight);
             try {
                 displayWatcher.start();
                 System.err.println(TAG + ": display-change listener ready");
@@ -491,7 +491,7 @@ public final class Main {
             Class<?> displayManagerClass = Class.forName("android.hardware.display.DisplayManager");
             Method mirror = displayManagerClass.getMethod("createVirtualDisplay", String.class,
                     int.class, int.class, int.class, surfaceClass);
-            Object virtualDisplay = mirror.invoke(global, "EasyPhone", width, height, 0, surface);
+            Object virtualDisplay = mirror.invoke(global, "MirrHub", width, height, 0, surface);
             System.err.println(TAG + ": using DisplayManager mirror-display API");
             return virtualDisplay;
         } catch (NoSuchMethodException unavailable) {
@@ -512,7 +512,7 @@ public final class Main {
         int autoMirror = displayManagerClass.getField("VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR").getInt(null);
         // AUTO_MIRROR captures the default display. The ordinary zero-flag virtual display
         // owns a new empty layer stack and produces a blank stream.
-        return create.invoke(displayManager, "EasyPhone", width, height, 160, surface, autoMirror);
+        return create.invoke(displayManager, "MirrHub", width, height, 160, surface, autoMirror);
     }
 
     static void normalizeShellAttribution(Object context) {

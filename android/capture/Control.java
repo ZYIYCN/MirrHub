@@ -1,4 +1,4 @@
-package com.easyphone.capture;
+package com.mirrhub.capture;
 
 import java.io.DataInputStream;
 import java.io.EOFException;
@@ -14,9 +14,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Reads validated EasyPhone control messages and injects them as shell. */
+/** Reads validated MirrHub control messages and injects them as shell. */
 final class Control implements Runnable {
-    private static final String TAG = "EasyPhoneControl";
+    private static final String TAG = "MirrHubControl";
 
     private static final int TYPE_TOUCH = 1;
     private static final int TYPE_SCROLL = 2;
@@ -70,7 +70,7 @@ final class Control implements Runnable {
 
     void start(Thread thread) {
         captureThread = thread;
-        Thread controlThread = new Thread(this, "easyphone-control");
+        Thread controlThread = new Thread(this, "mirrhub-control");
         controlThread.setDaemon(true);
         controlThread.start();
     }
@@ -374,7 +374,7 @@ final class Control implements Runnable {
         int rotation = (current & 1) ^ 1;
         try {
             manager.getClass().getMethod("freezeDisplayRotation", int.class, int.class, String.class)
-                    .invoke(manager, 0, rotation, "EasyPhone#rotate");
+                    .invoke(manager, 0, rotation, "MirrHub#rotate");
         } catch (NoSuchMethodException versionOne) {
             try {
                 manager.getClass().getMethod("freezeDisplayRotation", int.class, int.class)

@@ -3,10 +3,13 @@ package adb
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -246,7 +249,7 @@ func (c *Client) Disconnect(ctx context.Context, serial string) error {
 	return nil
 }
 
-func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, maxSize, bitrate, maxFPS int) (*exec.Cmd, func(), error) {
+func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, display DisplayInfo, maxSize, bitrate, maxFPS int) (*exec.Cmd, func(), error) {
 	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
 		return nil, nil, fmt.Errorf("invalid ADB serial")
 	}
@@ -262,15 +265,17 @@ func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, max
 		return nil, nil, fmt.Errorf("Android capture helper JAR path is a directory: %s", c.helperJar)
 	}
 
-	display, err := c.displayInfo(ctx, serial)
-	if err != nil {
-		return nil, nil, err
+	if display.Width <= 0 || display.Height <= 0 || display.LayerStack < 0 {
+		return nil, nil, fmt.Errorf("invalid persisted Android display configuration %dx%d (layer stack %d)", display.Width, display.Height, display.LayerStack)
+	}
+	if err := c.stopCaptureHelpers(ctx, serial); err != nil {
+		return nil, nil, fmt.Errorf("stop stale Android capture helper: %w", err)
 	}
 	outputWidth, outputHeight, err := fitSize(display.Width, display.Height, maxSize, maxSize)
 	if err != nil {
 		return nil, nil, err
 	}
-	remotePath := "/data/local/tmp/easyphone-capture-" + sessionID + ".jar"
+	remotePath := "/data/local/tmp/mirrhub-capture-" + sessionID + ".jar"
 	pushOutput, err := exec.CommandContext(ctx, c.path, "-s", serial, "push", c.helperJar, remotePath).CombinedOutput()
 	if err != nil {
 		return nil, nil, fmt.Errorf("push Android capture helper: %w: %s", err, strings.TrimSpace(string(pushOutput)))
@@ -280,18 +285,93 @@ func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, max
 		defer cancel()
 		output, cleanupErr := exec.CommandContext(cleanupCtx, c.path, "-s", serial, "shell", "rm", "-f", remotePath).CombinedOutput()
 		if cleanupErr != nil {
-			fmt.Printf("easyphone: could not remove capture helper from device %s: %v: %s\n", serial, cleanupErr, strings.TrimSpace(string(output)))
+			fmt.Printf("mirrhub: could not remove capture helper from device %s: %v: %s\n", serial, cleanupErr, strings.TrimSpace(string(output)))
 		}
 	}
 
 	args := []string{
 		"-s", serial, "shell", "CLASSPATH=" + remotePath,
-		"app_process", "/", "com.easyphone.capture.Main",
+		"app_process", "/", "com.mirrhub.capture.Main",
 		fmt.Sprint(display.Width), fmt.Sprint(display.Height), fmt.Sprint(display.LayerStack),
 		fmt.Sprint(outputWidth), fmt.Sprint(outputHeight), fmt.Sprint(bitrate), fmt.Sprint(maxFPS),
 	}
 	cmd := exec.CommandContext(ctx, c.path, args...)
 	return cmd, cleanup, nil
+}
+
+type androidProcess struct {
+	pid  int
+	ppid int
+	args string
+}
+
+func (c *Client) stopCaptureHelpers(ctx context.Context, serial string) error {
+	output, err := exec.CommandContext(ctx, c.path, "-s", serial, "shell", "ps", "-A", "-o", "PID,PPID,ARGS").CombinedOutput()
+	if err != nil {
+		// Old Android toolbox versions may not support custom ps columns. Capture
+		// remains available there, but automatic orphan cleanup is unavailable.
+		return nil
+	}
+	pids := captureHelperProcessIDs(string(output))
+	if len(pids) == 0 {
+		return nil
+	}
+	args := []string{"-s", serial, "shell", "kill"}
+	for _, pid := range pids {
+		args = append(args, strconv.Itoa(pid))
+	}
+	_, _ = exec.CommandContext(ctx, c.path, args...).CombinedOutput()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		output, err = exec.CommandContext(ctx, c.path, "-s", serial, "shell", "ps", "-A", "-o", "PID,PPID,ARGS").CombinedOutput()
+		if err != nil || len(captureHelperProcessIDs(string(output))) == 0 {
+			// Codec2 releases hardware resources asynchronously after the client exits.
+			time.Sleep(300 * time.Millisecond)
+			return nil
+		}
+	}
+	return errors.New("capture helper did not exit within 2 seconds")
+}
+
+func captureHelperProcessIDs(output string) []int {
+	processes := make([]androidProcess, 0)
+	selected := make(map[int]bool)
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 3 {
+			continue
+		}
+		pid, pidErr := strconv.Atoi(fields[0])
+		ppid, ppidErr := strconv.Atoi(fields[1])
+		if pidErr != nil || ppidErr != nil || pid <= 1 {
+			continue
+		}
+		args := strings.Join(fields[2:], " ")
+		processes = append(processes, androidProcess{pid: pid, ppid: ppid, args: args})
+		if strings.Contains(args, "com.mirrhub.capture.Main") ||
+			(strings.Contains(args, "CLASSPATH=/data/local/tmp/") && strings.Contains(args, "-capture-") &&
+				strings.Contains(args, "app_process") && strings.Contains(args, ".capture.Main")) {
+			selected[pid] = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, process := range processes {
+			if selected[process.ppid] && !selected[process.pid] {
+				selected[process.pid] = true
+				changed = true
+			}
+		}
+	}
+	pids := make([]int, 0, len(selected))
+	for pid := range selected {
+		pids = append(pids, pid)
+	}
+	// Children are normally assigned larger PIDs; terminate them before shells.
+	sort.Sort(sort.Reverse(sort.IntSlice(pids)))
+	return pids
 }
 
 func isSessionID(value string) bool {

@@ -114,7 +114,7 @@ export function createDeviceSignalField({container, camera, getState}) {
   try {
     renderer = new THREE.WebGLRenderer({alpha: false, antialias: false, powerPreference: 'low-power'});
   } catch (error) {
-    console.warn('[EasyPhone] Particle effects are unavailable.', error);
+    console.warn('[MirrHub] Particle effects are unavailable.', error);
     return EMPTY_FIELD;
   }
 

@@ -16,7 +16,7 @@ type EncodedFrame struct {
 	CodecFlags uint32
 }
 
-// ReadEncodedFrames reads EasyPhone's length-prefixed Android encoder records.
+// ReadEncodedFrames reads MirrHub's length-prefixed Android encoder records.
 func ReadEncodedFrames(r io.Reader, emit func(EncodedFrame) error) error {
 	var header [16]byte
 	for {

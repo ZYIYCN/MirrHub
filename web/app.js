@@ -182,11 +182,11 @@ function browserDiagnostics() {
 }
 
 function logInfo(event, details = {}) {
-  console.info(`[EasyPhone] ${event}`, details);
+  console.info(`[MirrHub] ${event}`, details);
 }
 
 function logError(event, details = {}, error = undefined) {
-  console.error(`[EasyPhone] ${event}`, details, error || '');
+  console.error(`[MirrHub] ${event}`, details, error || '');
 }
 
 function updateVideoLayout(session) {
@@ -1009,7 +1009,7 @@ async function submitTransfer(event) {
   selectedTransferFiles.forEach(file => form.append('files', file, file.name));
   error.textContent = '正在传输…';
   try {
-    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/files/upload?path=Download%2FEasyPhoneShare`, {method:'POST',body:form});
+    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/files/upload?path=Download%2FMirrHubShare`, {method:'POST',body:form});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '文件传输失败');
     error.textContent = `已传输 ${payload.transferred.length} 个文件`;

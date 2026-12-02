@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/easyphone/easyphone/internal/adb"
+	"github.com/mirrhub/mirrhub/internal/adb"
 )
 
 type deviceCard struct {
@@ -367,10 +367,23 @@ func (s *Service) autoConnectPaired(ctx context.Context) {
 			}
 		}
 		if current.Serial != "" {
+			if migrateErr := s.settings.MigrateDeviceAddress(saved.Address, current.Serial); migrateErr != nil && s.cfg.Logger != nil {
+				s.cfg.Logger.Printf("could not migrate device settings for %s to %s: %v", saved.Address, current.Serial, migrateErr)
+			}
 			if saved.Endpoint != current.Serial || saved.Serial != current.Serial {
-				saved.Endpoint = current.Serial
-				saved.Serial = current.Serial
-				_ = s.paired.Put(saved)
+				previousSerial := saved.Serial
+				if previousSerial == "" {
+					previousSerial = saved.Endpoint
+				}
+				if migrateErr := s.settings.MigrateDevice(previousSerial, current.Serial); migrateErr != nil {
+					if s.cfg.Logger != nil {
+						s.cfg.Logger.Printf("could not migrate device settings from %s to %s: %v", previousSerial, current.Serial, migrateErr)
+					}
+				} else {
+					saved.Endpoint = current.Serial
+					saved.Serial = current.Serial
+					_ = s.paired.Put(saved)
+				}
 			}
 			savedDevices[index] = saved
 			continue

@@ -1,4 +1,4 @@
-package com.easyphone.capture;
+package com.mirrhub.capture;
 
 import java.io.FileOutputStream;
 import java.lang.reflect.Method;
@@ -15,6 +15,8 @@ final class DisplayWatcher {
 
     private final Object context;
     private final FileOutputStream output;
+    private final int expectedWidth;
+    private final int expectedHeight;
     private final AtomicBoolean reported = new AtomicBoolean();
 
     private int initialWidth;
@@ -26,9 +28,11 @@ final class DisplayWatcher {
     private Object handlerThread;
     private Method unregisterMethod;
 
-    DisplayWatcher(Object context, FileOutputStream output) {
+    DisplayWatcher(Object context, FileOutputStream output, int expectedWidth, int expectedHeight) {
         this.context = context;
         this.output = output;
+        this.expectedWidth = expectedWidth;
+        this.expectedHeight = expectedHeight;
     }
 
     void start() throws Exception {
@@ -42,9 +46,16 @@ final class DisplayWatcher {
         initialHeight = geometry[1];
         initialRotation = geometry[2];
 
+        // A persisted geometry may describe the previous orientation. Report the
+        // mismatch before encoding frames so the host can refresh and persist it.
+        if (initialWidth != expectedWidth || initialHeight != expectedHeight) {
+            reported.set(true);
+            sendDisplayChanged();
+        }
+
         Class<?> listenerClass = Class.forName("android.hardware.display.DisplayManager$DisplayListener");
         Class<?> handlerThreadClass = Class.forName("android.os.HandlerThread");
-        handlerThread = handlerThreadClass.getConstructor(String.class).newInstance("EasyPhoneDisplayWatcher");
+        handlerThread = handlerThreadClass.getConstructor(String.class).newInstance("MirrHubDisplayWatcher");
         handlerThreadClass.getMethod("start").invoke(handlerThread);
         Object looper = handlerThreadClass.getMethod("getLooper").invoke(handlerThread);
         Class<?> looperClass = Class.forName("android.os.Looper");
@@ -55,7 +66,7 @@ final class DisplayWatcher {
                 (proxy, method, args) -> {
                     if (method.getDeclaringClass() == Object.class) {
                         if ("toString".equals(method.getName())) {
-                            return "EasyPhoneDisplayListener";
+                            return "MirrHubDisplayListener";
                         }
                         if ("hashCode".equals(method.getName())) {
                             return Integer.valueOf(System.identityHashCode(proxy));

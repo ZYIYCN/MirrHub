@@ -10,7 +10,7 @@ func TestEmailStoreHidesAndRetainsPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := EmailSettings{Host: "smtp.example.test", Port: 587, TLSMode: "starttls", Username: "user", Password: "secret", From: "easyphone@example.test", To: "owner@example.test", NotifyOffline: true}
+	settings := EmailSettings{Host: "smtp.example.test", Port: 587, TLSMode: "starttls", Username: "user", Password: "secret", From: "mirrhub@example.test", To: "owner@example.test", NotifyOffline: true}
 	if err := store.Put(settings); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestEmailStoreHidesAndRetainsPassword(t *testing.T) {
 }
 
 func TestEmailSettingsRequireTLSForAuthentication(t *testing.T) {
-	err := validateEmailSettings(EmailSettings{Host: "smtp.example.test", Port: 25, TLSMode: "none", Username: "user", Password: "secret", From: "easyphone@example.test", To: "owner@example.test"})
+	err := validateEmailSettings(EmailSettings{Host: "smtp.example.test", Port: 25, TLSMode: "none", Username: "user", Password: "secret", From: "mirrhub@example.test", To: "owner@example.test"})
 	if err == nil {
 		t.Fatal("accepted SMTP authentication without TLS")
 	}
@@ -41,7 +41,7 @@ func TestValidVirtualPathRejectsTraversal(t *testing.T) {
 			t.Errorf("validVirtualPath(%q) accepted an unsafe path", value)
 		}
 	}
-	for _, value := range []string{"", "Download/EasyPhoneShare", "/DCIM/photo.jpg"} {
+	for _, value := range []string{"", "Download/MirrHubShare", "/DCIM/photo.jpg"} {
 		if !validVirtualPath(value) {
 			t.Errorf("validVirtualPath(%q) rejected a normal path", value)
 		}

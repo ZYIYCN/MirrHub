@@ -1,5 +1,5 @@
 const english = {
-  'EasyPhone · Device Gallery': 'EasyPhone · Device Gallery',
+  'MirrHub · Device Gallery': 'MirrHub · Device Gallery',
   '设备卡片，可左右拖动或滚动鼠标滚轮切换': 'Device cards. Drag or scroll horizontally to switch.',
   '还没有发现设备': 'No devices found',
   '打开 Android「无线调试」，然后在底部控制台扫描。': 'Open Android Wireless debugging, then scan from the console below.',
@@ -18,9 +18,9 @@ const english = {
   '六位配对码': 'Pairing code', '取消': 'Cancel', '开始配对': 'Start pairing', '添加设备': 'Add device',
   'MANUAL WIRELESS DEBUGGING': 'MANUAL WIRELESS DEBUGGING', '设备 IP 地址': 'Device IP address',
   '连接端口': 'Connection port', '配对端口': 'Pairing port',
-  '新设备：填写配对端口后点击“配对并添加”。已由 EasyPhone 配对过的设备：只填 IP 和连接端口，点击“已配对，连接并保存”。': 'New device: enter the pairing port and choose “Pair and add”. Previously paired with EasyPhone: enter the IP and connection port, then choose “Already paired, connect and save”.',
+  '新设备：填写配对端口后点击“配对并添加”。已由 MirrHub 配对过的设备：只填 IP 和连接端口，点击“已配对，连接并保存”。': 'New device: enter the pairing port and choose “Pair and add”. Previously paired with MirrHub: enter the IP and connection port, then choose “Already paired, connect and save”.',
   '已配对，连接并保存': 'Already paired, connect and save', '配对并添加': 'Pair and add', 'MANUAL WIRELESS DEBUGGING': 'MANUAL WIRELESS DEBUGGING',
-  'EASYPHONE SETTINGS': 'EASYPHONE SETTINGS', '投屏画质': 'Stream quality', '分辨率': 'Resolution', '原始': 'Original',
+  'MIRRHUB SETTINGS': 'MIRRHUB SETTINGS', '投屏画质': 'Stream quality', '分辨率': 'Resolution', '原始': 'Original',
   '码率': 'Bitrate', '帧率': 'Frame rate', '不限制': 'Unlimited', '保存画质': 'Save quality', '选择设备': 'Select a device',
   '投屏并发': 'Concurrent streams', '并发上限': 'Concurrency limit', '台': 'devices', '保存限制': 'Save limit', '读取中': 'Loading',
   '当前主设备收件邮箱': 'Recipient email for the main device', '收件邮箱（多个用逗号分隔）': 'Recipient email (separate multiple addresses with commas)',
@@ -36,7 +36,7 @@ const english = {
   '正在等待局域网设备响应…': 'Waiting for devices on the local network…', '正在合并已配对与新设备…': 'Combining paired and new devices…',
   '请保持手机“使用配对码配对设备”页面开启': 'Keep the phone’s pairing-code screen open.', '知道了': 'Got it',
   'PHONE SHARED STORAGE': 'PHONE SHARED STORAGE', '文件管理': 'File manager', '拖放文件到这里，或 ': 'Drop files here, or ',
-  '选择文件': 'Choose files', '尚未选择文件': 'No files selected', '目标目录：Download/EasyPhoneShare': 'Destination: Download/EasyPhoneShare',
+  '选择文件': 'Choose files', '尚未选择文件': 'No files selected', '目标目录：Download/MirrHubShare': 'Destination: Download/MirrHubShare',
   '传输到手机': 'Transfer to phone', 'ANDROID PACKAGE': 'ANDROID PACKAGE', '拖放 APK 到这里，或 ': 'Drop an APK here, or ',
   '选择 APK': 'Choose APK', '关闭弹窗': 'Close dialog', '安装到选中手机': 'Install on selected phone',
   'ANDROID INPUT PERMISSION': 'ANDROID INPUT PERMISSION', '手机未允许模拟输入': 'The phone has not allowed input simulation',
@@ -217,7 +217,7 @@ function localizeSubtree(root = document.body, force = false) {
 
 function setDocumentLanguage() {
   document.documentElement.lang = currentLanguage;
-  document.title = 'EasyPhone · Device Gallery';
+  document.title = 'MirrHub · Device Gallery';
   localizeSubtree(document.body, true);
 }
 

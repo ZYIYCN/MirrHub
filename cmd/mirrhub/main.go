@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/easyphone/easyphone/internal/adb"
-	"github.com/easyphone/easyphone/internal/app"
-	webui "github.com/easyphone/easyphone/web"
+	"github.com/mirrhub/mirrhub/internal/adb"
+	"github.com/mirrhub/mirrhub/internal/app"
+	webui "github.com/mirrhub/mirrhub/web"
 )
 
 func main() {
@@ -26,32 +26,32 @@ func main() {
 	if stdioMode {
 		logOutput = os.Stderr
 	}
-	logger := log.New(logOutput, "easyphone ", log.LstdFlags|log.LUTC)
-	adbPath, err := exec.LookPath(env("EASYPHONE_ADB", "adb"))
+	logger := log.New(logOutput, "mirrhub ", log.LstdFlags|log.LUTC)
+	adbPath, err := exec.LookPath(env("MIRRHUB_ADB", "adb"))
 	if err != nil {
 		logger.Printf("adb executable not found: %v", err)
 		os.Exit(1)
 	}
 
-	devices := adb.New(adbPath, env("EASYPHONE_CAPTURE_HELPER", "/usr/local/share/easyphone/capture.jar"))
-	maxSessions := envInt("EASYPHONE_MAX_SESSIONS", 12)
+	devices := adb.New(adbPath, env("MIRRHUB_CAPTURE_HELPER", "/usr/local/share/mirrhub/capture.jar"))
+	maxSessions := envInt("MIRRHUB_MAX_SESSIONS", 12)
 	if maxSessions < 1 {
 		maxSessions = 1
 	}
 	if maxSessions > app.MaxConcurrentSessionsLimit {
 		maxSessions = app.MaxConcurrentSessionsLimit
 	}
-	maxSize := envInt("EASYPHONE_MAX_SIZE", 1920)
-	bitrate := envInt("EASYPHONE_BITRATE", 12_000_000)
-	maxFPS := envInt("EASYPHONE_MAX_FPS", 30)
-	udpMin := envInt("EASYPHONE_WEBRTC_UDP_MIN", 40000)
-	udpMax := envInt("EASYPHONE_WEBRTC_UDP_MAX", 40127)
+	maxSize := envInt("MIRRHUB_MAX_SIZE", 1920)
+	bitrate := envInt("MIRRHUB_BITRATE", 12_000_000)
+	maxFPS := envInt("MIRRHUB_MAX_FPS", 30)
+	udpMin := envInt("MIRRHUB_WEBRTC_UDP_MIN", 40000)
+	udpMax := envInt("MIRRHUB_WEBRTC_UDP_MAX", 40127)
 	if udpMin < 1 || udpMax < udpMin || udpMax > 65535 {
 		logger.Fatal("invalid WebRTC UDP port range")
 	}
-	iceHost := strings.TrimSpace(os.Getenv("EASYPHONE_ICE_HOST_CANDIDATE"))
+	iceHost := strings.TrimSpace(os.Getenv("MIRRHUB_ICE_HOST_CANDIDATE"))
 	if iceHost != "" && net.ParseIP(iceHost) == nil {
-		logger.Fatal("EASYPHONE_ICE_HOST_CANDIDATE must be an IP address")
+		logger.Fatal("MIRRHUB_ICE_HOST_CANDIDATE must be an IP address")
 	}
 
 	service, err := app.New(app.Config{
@@ -61,15 +61,15 @@ func main() {
 		MaxSize:      maxSize,
 		Bitrate:      bitrate,
 		MaxFPS:       maxFPS,
-		SettingsPath: env("EASYPHONE_SETTINGS_PATH", "/var/lib/easyphone/settings.json"),
-		PairedPath:   env("EASYPHONE_PAIRED_PATH", "/var/lib/easyphone/paired.json"),
-		EmailPath:    env("EASYPHONE_EMAIL_PATH", "/var/lib/easyphone/email.json"),
-		MCPToken:     os.Getenv("EASYPHONE_MCP_TOKEN"),
-		ArtifactPath: env("EASYPHONE_ARTIFACT_PATH", "/var/lib/easyphone/artifacts"),
+		SettingsPath: env("MIRRHUB_SETTINGS_PATH", "/var/lib/mirrhub/settings.json"),
+		PairedPath:   env("MIRRHUB_PAIRED_PATH", "/var/lib/mirrhub/paired.json"),
+		EmailPath:    env("MIRRHUB_EMAIL_PATH", "/var/lib/mirrhub/email.json"),
+		MCPToken:     os.Getenv("MIRRHUB_MCP_TOKEN"),
+		ArtifactPath: env("MIRRHUB_ARTIFACT_PATH", "/var/lib/mirrhub/artifacts"),
 		UDPMin:       uint16(udpMin),
 		UDPMax:       uint16(udpMax),
 		ICEHost:      iceHost,
-		Password:     os.Getenv("EASYPHONE_PASSWORD"),
+		Password:     os.Getenv("MIRRHUB_PASSWORD"),
 		Logger:       logger,
 	})
 	if err != nil {
@@ -85,7 +85,7 @@ func main() {
 		return
 	}
 
-	addr := env("EASYPHONE_HTTP_ADDR", "0.0.0.0:8080")
+	addr := env("MIRRHUB_HTTP_ADDR", "0.0.0.0:8080")
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           service.Handler(),
@@ -104,8 +104,8 @@ func main() {
 	}()
 
 	logger.Printf("web UI listening on %s (adb=%s)", addr, adbPath)
-	if os.Getenv("EASYPHONE_PASSWORD") == "" {
-		logger.Printf("warning: EASYPHONE_PASSWORD is empty; LAN users can view connected phone screens")
+	if os.Getenv("MIRRHUB_PASSWORD") == "" {
+		logger.Printf("warning: MIRRHUB_PASSWORD is empty; LAN users can view connected phone screens")
 	}
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, io.EOF) {
 		logger.Fatal(err)

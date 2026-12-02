@@ -25,9 +25,9 @@ const (
 )
 
 const (
-	controlResponseFlag          = uint32(1 << 31)
-	controlResponseClipboard     = uint32(1)
-	controlResponseError         = uint32(2)
+	controlResponseFlag           = uint32(1 << 31)
+	controlResponseClipboard      = uint32(1)
+	controlResponseError          = uint32(2)
 	controlResponseDisplayChanged = uint32(3)
 	maxControlMessageSize         = 64 << 10
 )

@@ -21,6 +21,14 @@ type DeviceSettings struct {
 	MaxFPS  int `json:"maxFps"`
 }
 
+// DeviceDisplaySettings stores the Android capture source geometry separately
+// from user-selectable video quality. The values always use width x height.
+type DeviceDisplaySettings struct {
+	Width      int `json:"width"`
+	Height     int `json:"height"`
+	LayerStack int `json:"layerStack"`
+}
+
 type DeviceEmailSettings struct {
 	To            string `json:"to"`
 	NotifyCall    bool   `json:"notifyCall"`
@@ -37,13 +45,14 @@ type PhoneEventCursor struct {
 }
 
 type settingsFile struct {
-	Version               int                            `json:"version"`
-	Devices               map[string]DeviceSettings      `json:"devices"`
-	EmailRecipients       map[string]string              `json:"emailRecipients,omitempty"`
-	EmailSettings         map[string]DeviceEmailSettings `json:"emailSettings,omitempty"`
-	PhoneEventCursors     map[string]PhoneEventCursor    `json:"phoneEventCursors,omitempty"`
-	MaxConcurrentSessions int                            `json:"maxConcurrentSessions,omitempty"`
-	Language              string                         `json:"language,omitempty"`
+	Version               int                              `json:"version"`
+	Devices               map[string]DeviceSettings        `json:"devices"`
+	Displays              map[string]DeviceDisplaySettings `json:"displays,omitempty"`
+	EmailRecipients       map[string]string                `json:"emailRecipients,omitempty"`
+	EmailSettings         map[string]DeviceEmailSettings   `json:"emailSettings,omitempty"`
+	PhoneEventCursors     map[string]PhoneEventCursor      `json:"phoneEventCursors,omitempty"`
+	MaxConcurrentSessions int                              `json:"maxConcurrentSessions,omitempty"`
+	Language              string                           `json:"language,omitempty"`
 }
 
 type SettingsStore struct {
@@ -51,6 +60,7 @@ type SettingsStore struct {
 	defaults              DeviceSettings
 	mu                    sync.RWMutex
 	devices               map[string]DeviceSettings
+	displays              map[string]DeviceDisplaySettings
 	emailSettings         map[string]DeviceEmailSettings
 	phoneEventCursors     map[string]PhoneEventCursor
 	maxConcurrentSessions int
@@ -72,6 +82,7 @@ func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency .
 		path:                  path,
 		defaults:              defaults,
 		devices:               make(map[string]DeviceSettings),
+		displays:              make(map[string]DeviceDisplaySettings),
 		emailSettings:         make(map[string]DeviceEmailSettings),
 		phoneEventCursors:     make(map[string]PhoneEventCursor),
 		maxConcurrentSessions: concurrency,
@@ -99,6 +110,15 @@ func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency .
 			return nil, fmt.Errorf("invalid settings for device %s: %w", serial, err)
 		}
 		store.devices[serial] = settings
+	}
+	for serial, display := range saved.Displays {
+		if serial == "" {
+			return nil, errors.New("device display settings contain an empty serial")
+		}
+		if err := validateDeviceDisplaySettings(display); err != nil {
+			return nil, fmt.Errorf("invalid display settings for device %s: %w", serial, err)
+		}
+		store.displays[serial] = display
 	}
 	for serial, recipient := range saved.EmailRecipients {
 		if serial == "" {
@@ -213,8 +233,124 @@ func (s *SettingsStore) Put(serial string, settings DeviceSettings) error {
 	return nil
 }
 
+func (s *SettingsStore) DeviceDisplay(serial string) (DeviceDisplaySettings, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	display, ok := s.displays[serial]
+	return display, ok
+}
+
+func (s *SettingsStore) PutDeviceDisplay(serial string, display DeviceDisplaySettings) error {
+	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
+		return errors.New("a valid device serial is required")
+	}
+	if err := validateDeviceDisplaySettings(display); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous, existed := s.displays[serial]
+	s.displays[serial] = display
+	if err := s.persistLocked(); err != nil {
+		if existed {
+			s.displays[serial] = previous
+		} else {
+			delete(s.displays, serial)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *SettingsStore) DeleteDevice(serial string) error {
 	return s.DeleteDevices(serial)
+}
+
+func (s *SettingsStore) MigrateDevice(from, to string) error {
+	if from == "" || to == "" || from == to || strings.ContainsAny(from+to, "\x00\r\n") {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	previousDevices := cloneMap(s.devices)
+	previousDisplays := cloneMap(s.displays)
+	previousEmail := cloneMap(s.emailSettings)
+	previousCursors := cloneMap(s.phoneEventCursors)
+	migrateMapKey(s.devices, from, to)
+	migrateMapKey(s.displays, from, to)
+	migrateMapKey(s.emailSettings, from, to)
+	migrateMapKey(s.phoneEventCursors, from, to)
+	if err := s.persistLocked(); err != nil {
+		s.devices = previousDevices
+		s.displays = previousDisplays
+		s.emailSettings = previousEmail
+		s.phoneEventCursors = previousCursors
+		return err
+	}
+	return nil
+}
+
+func (s *SettingsStore) MigrateDeviceAddress(address, to string) error {
+	if address == "" || to == "" || strings.ContainsAny(address+to, "\x00\r\n") {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	previousDevices := cloneMap(s.devices)
+	previousDisplays := cloneMap(s.displays)
+	previousEmail := cloneMap(s.emailSettings)
+	previousCursors := cloneMap(s.phoneEventCursors)
+	changed := migrateAddressKeys(s.devices, address, to)
+	changed = migrateAddressKeys(s.displays, address, to) || changed
+	changed = migrateAddressKeys(s.emailSettings, address, to) || changed
+	changed = migrateAddressKeys(s.phoneEventCursors, address, to) || changed
+	if !changed {
+		return nil
+	}
+	if err := s.persistLocked(); err != nil {
+		s.devices = previousDevices
+		s.displays = previousDisplays
+		s.emailSettings = previousEmail
+		s.phoneEventCursors = previousCursors
+		return err
+	}
+	return nil
+}
+
+func migrateAddressKeys[T any](values map[string]T, address, to string) bool {
+	changed := false
+	for key, value := range values {
+		if key == to || endpointHost(key) != address {
+			continue
+		}
+		if _, destinationExists := values[to]; !destinationExists {
+			values[to] = value
+		}
+		delete(values, key)
+		changed = true
+	}
+	return changed
+}
+
+func migrateMapKey[T any](values map[string]T, from, to string) {
+	value, exists := values[from]
+	if !exists {
+		return
+	}
+	if _, destinationExists := values[to]; !destinationExists {
+		values[to] = value
+	}
+	delete(values, from)
+}
+
+func cloneMap[T any](source map[string]T) map[string]T {
+	cloned := make(map[string]T, len(source))
+	for key, value := range source {
+		cloned[key] = value
+	}
+	return cloned
 }
 
 func (s *SettingsStore) DeleteDevices(serials ...string) error {
@@ -226,11 +362,15 @@ func (s *SettingsStore) DeleteDevices(serials ...string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previousDevices := make(map[string]DeviceSettings)
+	previousDisplays := make(map[string]DeviceDisplaySettings)
 	previousEmail := make(map[string]DeviceEmailSettings)
 	previousCursors := make(map[string]PhoneEventCursor)
 	for _, serial := range serials {
 		if value, ok := s.devices[serial]; ok {
 			previousDevices[serial] = value
+		}
+		if value, ok := s.displays[serial]; ok {
+			previousDisplays[serial] = value
 		}
 		if value, ok := s.emailSettings[serial]; ok {
 			previousEmail[serial] = value
@@ -239,12 +379,16 @@ func (s *SettingsStore) DeleteDevices(serials ...string) error {
 			previousCursors[serial] = value
 		}
 		delete(s.devices, serial)
+		delete(s.displays, serial)
 		delete(s.emailSettings, serial)
 		delete(s.phoneEventCursors, serial)
 	}
 	if err := s.persistLocked(); err != nil {
 		for serial, value := range previousDevices {
 			s.devices[serial] = value
+		}
+		for serial, value := range previousDisplays {
+			s.displays[serial] = value
 		}
 		for serial, value := range previousEmail {
 			s.emailSettings[serial] = value
@@ -350,6 +494,7 @@ func (s *SettingsStore) persistLocked() error {
 	data, err := json.MarshalIndent(settingsFile{
 		Version:               settingsVersion,
 		Devices:               s.devices,
+		Displays:              s.displays,
 		EmailSettings:         s.emailSettings,
 		PhoneEventCursors:     s.phoneEventCursors,
 		MaxConcurrentSessions: s.maxConcurrentSessions,
@@ -385,6 +530,16 @@ func validateDeviceSettings(settings DeviceSettings) error {
 	}
 	if settings.MaxFPS != 0 && (settings.MaxFPS < 10 || settings.MaxFPS > 120) {
 		return errors.New("maxFps must be 0 or between 10 and 120")
+	}
+	return nil
+}
+
+func validateDeviceDisplaySettings(display DeviceDisplaySettings) error {
+	if display.Width < 2 || display.Width > 16384 || display.Height < 2 || display.Height > 16384 {
+		return errors.New("display width and height must be between 2 and 16384")
+	}
+	if display.LayerStack < 0 {
+		return errors.New("display layerStack must not be negative")
 	}
 	return nil
 }

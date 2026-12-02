@@ -1,4 +1,4 @@
-module github.com/easyphone/easyphone
+module github.com/mirrhub/mirrhub
 
 go 1.25.0
 

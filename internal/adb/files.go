@@ -91,7 +91,7 @@ func (c *Client) PullFile(ctx context.Context, serial, virtualPath string, dst i
 	if err := c.ensureNoSymlink(ctx, serial, remote, false); err != nil {
 		return err
 	}
-	local, err := os.CreateTemp("", "easyphone-download-*")
+	local, err := os.CreateTemp("", "mirrhub-download-*")
 	if err != nil {
 		return fmt.Errorf("create download staging file: %w", err)
 	}
@@ -121,7 +121,7 @@ func (c *Client) PushFile(ctx context.Context, serial, virtualPath string, src i
 	if err := c.ensureNoSymlink(ctx, serial, remote, true); err != nil {
 		return err
 	}
-	local, err := os.CreateTemp("", "easyphone-upload-*")
+	local, err := os.CreateTemp("", "mirrhub-upload-*")
 	if err != nil {
 		return fmt.Errorf("create upload staging file: %w", err)
 	}
@@ -134,7 +134,7 @@ func (c *Client) PushFile(ctx context.Context, serial, virtualPath string, src i
 	if err := local.Close(); err != nil {
 		return err
 	}
-	temporary := remote + ".easyphone-upload"
+	temporary := remote + ".mirrhub-upload"
 	if _, err := c.shell(ctx, serial, "mkdir", "-p", path.Dir(remote)); err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func (c *Client) UIHierarchy(ctx context.Context, serial string) ([]byte, error)
 	if _, err := rand.Read(token[:]); err != nil {
 		return nil, err
 	}
-	remote := "/data/local/tmp/easyphone-ui-" + hex.EncodeToString(token[:]) + ".xml"
+	remote := "/data/local/tmp/mirrhub-ui-" + hex.EncodeToString(token[:]) + ".xml"
 	if _, err := c.shell(ctx, serial, "uiautomator", "dump", remote); err != nil {
 		return nil, fmt.Errorf("UI hierarchy unavailable: %w", err)
 	}
@@ -357,7 +357,7 @@ func (c *Client) EventSignals(ctx context.Context, serial string) (map[string]an
 }
 
 func (c *Client) InstallAPK(ctx context.Context, serial string, src io.Reader, filename string) error {
-	local, err := os.CreateTemp("", "easyphone-install-*.apk")
+	local, err := os.CreateTemp("", "mirrhub-install-*.apk")
 	if err != nil {
 		return err
 	}
@@ -469,7 +469,7 @@ func (c *Client) ensureNoSymlink(ctx context.Context, serial, remote string, all
 		current = path.Join(current, part)
 		output, err := c.shell(ctx, serial, "readlink", current)
 		if err == nil && strings.TrimSpace(string(output)) != "" {
-			return fmt.Errorf("symbolic links are not accessible through EasyPhone storage")
+			return fmt.Errorf("symbolic links are not accessible through MirrHub storage")
 		}
 		if allowMissingLeaf && index == len(parts)-1 {
 			continue

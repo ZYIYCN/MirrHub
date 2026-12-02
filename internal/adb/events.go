@@ -1,11 +1,14 @@
 package adb
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type PhoneEvent struct {
@@ -33,7 +36,7 @@ func (c *Client) RecentMissedCallsAfter(ctx context.Context, serial string, afte
 	}
 	after := strconv.FormatInt(afterMillis, 10)
 	id := strconv.FormatInt(afterID, 10)
-	callsOutput, err := c.shell(ctx, serial,
+	callsOutput, err := c.contentQuery(ctx, serial,
 		"content", "query", "--uri", "content://call_log/calls",
 		"--projection", "_id:number:date:type",
 		"--where", "type=3 AND (date > "+after+" OR (date = "+after+" AND _id > "+id+"))",
@@ -59,7 +62,7 @@ func (c *Client) RecentSMSAfter(ctx context.Context, serial string, afterMillis,
 	}
 	after := strconv.FormatInt(afterMillis, 10)
 	id := strconv.FormatInt(afterID, 10)
-	smsOutput, err := c.shell(ctx, serial,
+	smsOutput, err := c.contentQuery(ctx, serial,
 		"content", "query", "--uri", "content://sms/inbox",
 		"--projection", "_id:address:date:body",
 		"--where", "date > "+after+" OR (date = "+after+" AND _id > "+id+")",
@@ -82,6 +85,105 @@ func (c *Client) RecentPhoneEvents(ctx context.Context, serial string, afterMill
 		return calls, sms, smsErr
 	}
 	return calls, sms, nil
+}
+
+type contentQueryChunk struct {
+	data []byte
+	err  error
+}
+
+func (c *Client) contentQuery(ctx context.Context, serial string, args ...string) ([]byte, error) {
+	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid ADB serial")
+	}
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = shellQuote(arg)
+	}
+	command := exec.CommandContext(ctx, c.path, "-s", serial, "shell", strings.Join(quoted, " "))
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("open ADB content query output: %w", err)
+	}
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err := command.Start(); err != nil {
+		return nil, fmt.Errorf("start ADB content query: %w", err)
+	}
+
+	chunks := make(chan contentQueryChunk, 4)
+	readerDone := make(chan struct{})
+	defer close(readerDone)
+	go func() {
+		buffer := make([]byte, 4096)
+		for {
+			n, readErr := stdout.Read(buffer)
+			if n > 0 {
+				data := append([]byte(nil), buffer[:n]...)
+				select {
+				case chunks <- contentQueryChunk{data: data}:
+				case <-readerDone:
+					return
+				}
+			}
+			if readErr != nil {
+				select {
+				case chunks <- contentQueryChunk{err: readErr}:
+				case <-readerDone:
+				}
+				return
+			}
+		}
+	}()
+
+	var output bytes.Buffer
+	var settleTimer *time.Timer
+	var settled <-chan time.Time
+	stopTimer := func() {
+		if settleTimer != nil && !settleTimer.Stop() {
+			select {
+			case <-settleTimer.C:
+			default:
+			}
+		}
+	}
+	defer stopTimer()
+	for {
+		select {
+		case chunk := <-chunks:
+			if len(chunk.data) > 0 {
+				output.Write(chunk.data)
+				if contentQueryComplete(output.Bytes()) {
+					stopTimer()
+					settleTimer = time.NewTimer(250 * time.Millisecond)
+					settled = settleTimer.C
+				}
+			}
+			if chunk.err != nil {
+				waitErr := command.Wait()
+				if contentQueryComplete(output.Bytes()) {
+					return output.Bytes(), nil
+				}
+				if waitErr == nil {
+					waitErr = chunk.err
+				}
+				return nil, fmt.Errorf("ADB content query failed: %w: %s", waitErr, strings.TrimSpace(stderr.String()))
+			}
+		case <-settled:
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			return output.Bytes(), nil
+		case <-ctx.Done():
+			_ = command.Process.Kill()
+			_ = command.Wait()
+			return nil, fmt.Errorf("ADB content query timed out: %w: %s", ctx.Err(), strings.TrimSpace(stderr.String()))
+		}
+	}
+}
+
+func contentQueryComplete(output []byte) bool {
+	text := string(output)
+	return strings.Contains(text, "Row:") || strings.Contains(text, "No result found")
 }
 
 func parsePhoneEvents(output, addressField string) []PhoneEvent {

@@ -21,6 +21,10 @@ func TestSettingsStorePersistsPerDevice(t *testing.T) {
 	if err := store.Put("phone-a", want); err != nil {
 		t.Fatal(err)
 	}
+	wantDisplay := DeviceDisplaySettings{Width: 1080, Height: 2400, LayerStack: 0}
+	if err := store.PutDeviceDisplay("phone-a", wantDisplay); err != nil {
+		t.Fatal(err)
+	}
 	reloaded, err := NewSettingsStore(path, defaults)
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +34,74 @@ func TestSettingsStorePersistsPerDevice(t *testing.T) {
 	}
 	if got := reloaded.Get("phone-b"); got != defaults {
 		t.Fatalf("other device settings = %#v, want %#v", got, defaults)
+	}
+	if got, ok := reloaded.DeviceDisplay("phone-a"); !ok || got != wantDisplay {
+		t.Fatalf("reloaded display settings = %#v, %t, want %#v", got, ok, wantDisplay)
+	}
+	if _, ok := reloaded.DeviceDisplay("phone-b"); ok {
+		t.Fatal("unexpected display settings for another device")
+	}
+}
+
+func TestSettingsStoreMigratesChangingWirelessEndpoint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	defaults := DeviceSettings{MaxSize: 1920, Bitrate: 12_000_000, MaxFPS: 30}
+	store, err := NewSettingsStore(path, defaults)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSerial := "10.0.0.113:37415"
+	newSerial := "10.0.0.113:41207"
+	quality := DeviceSettings{MaxSize: 1280, Bitrate: 6_000_000, MaxFPS: 24}
+	display := DeviceDisplaySettings{Width: 1080, Height: 2400, LayerStack: 0}
+	email := DeviceEmailSettings{To: "owner@example.test", NotifySMS: true}
+	cursor := PhoneEventCursor{SMSDate: 1234, SMSID: 56}
+	if err := store.Put(oldSerial, quality); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutDeviceDisplay(oldSerial, display); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutDeviceEmailSettings(oldSerial, email); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutPhoneEventCursor(oldSerial, cursor); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateDeviceAddress("10.0.0.113", newSerial); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.Get(newSerial); got != quality {
+		t.Fatalf("migrated quality = %#v, want %#v", got, quality)
+	}
+	if got, ok := store.DeviceDisplay(newSerial); !ok || got != display {
+		t.Fatalf("migrated display = %#v, %t, want %#v", got, ok, display)
+	}
+	if got := store.DeviceEmailSettings(newSerial); got != email {
+		t.Fatalf("migrated email = %#v, want %#v", got, email)
+	}
+	if got, ok := store.PhoneEventCursor(newSerial); !ok || got != cursor {
+		t.Fatalf("migrated cursor = %#v, %t, want %#v", got, ok, cursor)
+	}
+	if got := store.DeviceEmailSettings(oldSerial); got.To != "" {
+		t.Fatalf("old endpoint still has recipient %q", got.To)
+	}
+}
+
+func TestDeleteDeviceRemovesDisplaySettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	store, err := NewSettingsStore(path, DeviceSettings{MaxSize: 1920, Bitrate: 12_000_000, MaxFPS: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutDeviceDisplay("phone-a", DeviceDisplaySettings{Width: 1080, Height: 2400}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteDevice("phone-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.DeviceDisplay("phone-a"); ok {
+		t.Fatal("display settings survived device deletion")
 	}
 }
 

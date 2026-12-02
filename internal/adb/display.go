@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-type displayInfo struct {
+type DisplayInfo struct {
 	Width      int
 	Height     int
 	LayerStack int
@@ -23,16 +23,16 @@ var (
 	wmSizePattern       = regexp.MustCompile(`(?m)^(?:Override|Physical) size:\s*(\d+)x(\d+)\s*$`)
 )
 
-func (c *Client) displayInfo(ctx context.Context, serial string) (displayInfo, error) {
+func (c *Client) CaptureDisplay(ctx context.Context, serial string) (DisplayInfo, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	output, err := exec.CommandContext(queryCtx, c.path, "-s", serial, "shell", "dumpsys", "display").CombinedOutput()
 	if err != nil {
-		return displayInfo{}, fmt.Errorf("read Android display information: %w: %s", err, strings.TrimSpace(string(output)))
+		return DisplayInfo{}, fmt.Errorf("read Android display information: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 
 	text := string(output)
-	display := displayInfo{LayerStack: 0}
+	display := DisplayInfo{LayerStack: 0}
 	if match := logicalFramePattern.FindStringSubmatch(text); len(match) == 3 {
 		display.Width, _ = strconv.Atoi(match[1])
 		display.Height, _ = strconv.Atoi(match[2])
@@ -42,7 +42,7 @@ func (c *Client) displayInfo(ctx context.Context, serial string) (displayInfo, e
 		// when present, otherwise the physical display dimensions.
 		wmOutput, wmErr := exec.CommandContext(queryCtx, c.path, "-s", serial, "shell", "wm", "size").CombinedOutput()
 		if wmErr != nil {
-			return displayInfo{}, fmt.Errorf("could not determine Android display size: %w: %s", wmErr, strings.TrimSpace(string(wmOutput)))
+			return DisplayInfo{}, fmt.Errorf("could not determine Android display size: %w: %s", wmErr, strings.TrimSpace(string(wmOutput)))
 		}
 		matches := wmSizePattern.FindAllStringSubmatch(string(wmOutput), -1)
 		if len(matches) > 0 {
@@ -52,7 +52,7 @@ func (c *Client) displayInfo(ctx context.Context, serial string) (displayInfo, e
 		}
 	}
 	if display.Width <= 0 || display.Height <= 0 {
-		return displayInfo{}, fmt.Errorf("could not parse Android display dimensions")
+		return DisplayInfo{}, fmt.Errorf("could not parse Android display dimensions")
 	}
 
 	if sectionStart := strings.Index(text, "Display Devices:"); sectionStart >= 0 {
@@ -66,7 +66,7 @@ func (c *Client) displayInfo(ctx context.Context, serial string) (displayInfo, e
 // DisplaySize returns the current logical dimensions of Android's default display.
 // The dimensions change when the device rotates between portrait and landscape.
 func (c *Client) DisplaySize(ctx context.Context, serial string) (int, int, error) {
-	display, err := c.displayInfo(ctx, serial)
+	display, err := c.CaptureDisplay(ctx, serial)
 	if err != nil {
 		return 0, 0, err
 	}

@@ -28,3 +28,23 @@ func TestFitSize(t *testing.T) {
 		})
 	}
 }
+
+func TestCaptureHelperProcessIDs(t *testing.T) {
+	output := `  PID  PPID ARGS
+15406 30965 sh -c CLASSPATH=/data/local/tmp/legacy-capture-session.jar app_process / com.legacy.capture.Main 1080 2400
+15408 15406 app_process / com.legacy.capture.Main 1080 2400
+16000     1 app_process / com.mirrhub.capture.Main 1080 2400
+17000     1 app_process / com.example.capture.Main
+18000     1 com.miui.screenrecorder
+`
+	want := []int{16000, 15408, 15406}
+	got := captureHelperProcessIDs(output)
+	if len(got) != len(want) {
+		t.Fatalf("captureHelperProcessIDs() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("captureHelperProcessIDs() = %v, want %v", got, want)
+		}
+	}
+}

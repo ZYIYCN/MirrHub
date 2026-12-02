@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/easyphone/easyphone/internal/adb"
-	"github.com/easyphone/easyphone/internal/video"
+	"github.com/mirrhub/mirrhub/internal/adb"
+	"github.com/mirrhub/mirrhub/internal/video"
 	"github.com/pion/ice/v4"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
@@ -71,6 +71,7 @@ type Service struct {
 type session struct {
 	id      string
 	serial  string
+	display adb.DisplayInfo
 	track   *webrtc.TrackLocalStaticRTP
 	peer    *webrtc.PeerConnection
 	ctx     context.Context
@@ -473,6 +474,11 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	quality := s.settings.Get(request.Serial)
+	display, err := s.captureDisplay(r.Context(), request.Serial, false)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
 
 	currentCount := 0
 	s.mu.Lock()
@@ -505,7 +511,7 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		MimeType:    webrtc.MimeTypeH264,
 		ClockRate:   90000,
 		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f",
-	}, "phone-video", "easyphone")
+	}, "phone-video", "mirrhub")
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not initialize video track"})
 		return
@@ -580,7 +586,7 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	current = &session{id: id, serial: request.Serial, track: track, peer: peer, ctx: ctx, cancel: cancel, status: "connecting", quality: quality}
+	current = &session{id: id, serial: request.Serial, display: display, track: track, peer: peer, ctx: ctx, cancel: cancel, status: "connecting", quality: quality}
 	s.mu.Lock()
 	if s.closed || len(s.sessions) >= s.settings.MaxConcurrentSessions() {
 		s.mu.Unlock()
@@ -665,9 +671,9 @@ func (s *Service) stream(current *session) {
 	packetizer := rtp.NewPacketizer(1200, 0, 0, &codecs.H264Payloader{}, rtp.NewRandomSequencer(), 90000)
 	for current.ctx.Err() == nil {
 		if s.cfg.Logger != nil {
-			s.cfg.Logger.Printf("session %s for device %s starting EasyPhone Android capture helper (max-size=%d, bitrate=%d, max-fps=%d)", current.id, current.serial, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
+			s.cfg.Logger.Printf("session %s for device %s starting MirrHub Android capture helper (max-size=%d, bitrate=%d, max-fps=%d)", current.id, current.serial, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
 		}
-		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(current.ctx, current.serial, current.id, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
+		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(current.ctx, current.serial, current.id, current.display, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
 		if err != nil {
 			s.failSession(current, err)
 			return
@@ -766,6 +772,12 @@ func (s *Service) stream(current *session) {
 			return
 		}
 		if orientationRestart.Load() {
+			display, displayErr := s.captureDisplay(current.ctx, current.serial, true)
+			if displayErr != nil {
+				s.failSession(current, fmt.Errorf("could not refresh Android display configuration after rotation: %w", displayErr))
+				return
+			}
+			current.display = display
 			firstPacket = true
 			previousPTS = 0
 			continue
@@ -795,6 +807,26 @@ func (s *Service) stream(current *session) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+func (s *Service) captureDisplay(ctx context.Context, serial string, refresh bool) (adb.DisplayInfo, error) {
+	if !refresh {
+		if saved, ok := s.settings.DeviceDisplay(serial); ok {
+			return adb.DisplayInfo{Width: saved.Width, Height: saved.Height, LayerStack: saved.LayerStack}, nil
+		}
+	}
+	display, err := s.cfg.ADB.CaptureDisplay(ctx, serial)
+	if err != nil {
+		return adb.DisplayInfo{}, fmt.Errorf("determine Android display configuration before capture: %w", err)
+	}
+	saved := DeviceDisplaySettings{Width: display.Width, Height: display.Height, LayerStack: display.LayerStack}
+	if err := s.settings.PutDeviceDisplay(serial, saved); err != nil {
+		return adb.DisplayInfo{}, fmt.Errorf("persist Android display configuration before capture: %w", err)
+	}
+	if s.cfg.Logger != nil {
+		s.cfg.Logger.Printf("device %s display configuration saved as %dx%d (layer stack %d)", serial, display.Width, display.Height, display.LayerStack)
+	}
+	return display, nil
 }
 
 func fallbackFrameTicks(maxFPS int) uint32 {
@@ -881,8 +913,8 @@ func (s *Service) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		user, password, ok := r.BasicAuth()
-		if !ok || user != "easyphone" || password != s.cfg.Password {
-			w.Header().Set("WWW-Authenticate", `Basic realm="EasyPhone", charset="UTF-8"`)
+		if !ok || user != "mirrhub" || password != s.cfg.Password {
+			w.Header().Set("WWW-Authenticate", `Basic realm="MirrHub", charset="UTF-8"`)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}

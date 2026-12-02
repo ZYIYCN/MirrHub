@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/easyphone/easyphone/internal/adb"
+	"github.com/mirrhub/mirrhub/internal/adb"
 )
 
 type cachedDeviceStatus struct {

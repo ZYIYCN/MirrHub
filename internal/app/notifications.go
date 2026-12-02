@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/easyphone/easyphone/internal/adb"
+	"github.com/mirrhub/mirrhub/internal/adb"
 )
 
 var beijingTimeZone = time.FixedZone("北京时间", 8*60*60)
@@ -72,7 +72,7 @@ func (s *Service) testEmailRecipient(w http.ResponseWriter, r *http.Request) {
 	}
 	settings := s.email.Snapshot()
 	settings.To = prefs.To
-	if err := sendEmail(settings, "EasyPhone SMTP 测试", "EasyPhone 邮件通知配置测试成功。"); err != nil {
+	if err := sendEmail(settings, "MirrHub SMTP 测试", "MirrHub 邮件通知配置测试成功。"); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
@@ -407,7 +407,7 @@ func (s *Service) sendNotification(subject string, device adb.Device, detail str
 	if name == "" {
 		name = device.Serial
 	}
-	return sendEmail(cfg, "EasyPhone · "+subject+" · "+name, fmt.Sprintf("设备：%s\n型号：%s\n时间：%s\n\n%s", device.Serial, name, formatEmailTime(time.Now()), detail))
+	return sendEmail(cfg, "MirrHub · "+subject+" · "+name, fmt.Sprintf("设备：%s\n型号：%s\n时间：%s\n\n%s", device.Serial, name, formatEmailTime(time.Now()), detail))
 }
 
 func formatEmailTime(value time.Time) string {

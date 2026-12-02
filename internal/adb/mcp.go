@@ -25,7 +25,7 @@ var (
 )
 
 func (c *Client) DeviceInfo(ctx context.Context, serial string) (DeviceInfo, error) {
-	display, err := c.displayInfo(ctx, serial)
+	display, err := c.CaptureDisplay(ctx, serial)
 	if err != nil {
 		return DeviceInfo{}, err
 	}

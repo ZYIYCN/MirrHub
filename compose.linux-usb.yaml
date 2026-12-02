@@ -1,5 +1,5 @@
 services:
-  easyphone:
+  mirrhub:
     network_mode: host
     ports: !reset []
     volumes:
