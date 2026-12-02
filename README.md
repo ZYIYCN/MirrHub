@@ -2,6 +2,10 @@
 
 MirrHub is a self-hosted, LAN-accessible Android screen viewer. Android phones connect to a Linux host by USB; a Dockerized service discovers them through ADB and serves a browser UI for live viewing.
 
+## License
+
+MirrHub is released under the [MIT License](LICENSE).
+
 The initial design targets `linux/amd64` and `linux/arm64` images. USB passthrough is a host configuration requirement: Docker does not make a phone visible unless the Linux host and container can access its USB device nodes.
 
 ## Development documentation
