@@ -33,6 +33,10 @@ const scanDialog = document.querySelector('#scan-dialog');
 const scanStage = document.querySelector('#scan-stage');
 const scanProgress = document.querySelector('#scan-progress');
 const scanPercent = document.querySelector('#scan-percent');
+const scanResults = document.querySelector('#scan-results');
+const scanDeviceList = document.querySelector('#scan-device-list');
+const scanResultsCount = document.querySelector('#scan-results-count');
+const scanAgainButton = document.querySelector('#scan-again-button');
 const streamBadge = document.querySelector('#stream-badge');
 const currentName = document.querySelector('#viewer-device-name');
 const resolutionNode = document.querySelector('#stream-resolution');
@@ -78,6 +82,7 @@ const sessions = new Map();
 const startingSessions = new Set();
 let active = null;
 let knownDevices = [];
+let scanCandidates = [];
 let centerIndex = 0;
 let centerKey = '';
 let pairingEndpoint = '';
@@ -1137,6 +1142,8 @@ async function scanDevices() {
   if (isScanning) return;
   isScanning = true;
   scanButton.disabled = true;
+  scanAgainButton.disabled = true;
+  scanResults.hidden = true;
   serviceNode.textContent = '正在扫描 Android 无线调试设备…';
   let progress = 4;
   const setProgress = (value, message) => {
@@ -1157,30 +1164,54 @@ async function scanDevices() {
     const response = await fetch('/api/scan', {method:'POST', cache:'no-store'});
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '局域网扫描失败');
-    knownDevices = payload.devices || [];
+    scanCandidates = payload.devices || [];
+    knownDevices = scanCandidates.filter(item => item.paired);
     const selectedIndex = centerKey ? knownDevices.findIndex(item => item.serial === centerKey || item.endpoint === centerKey || item.pairingEndpoint === centerKey) : -1;
     const activeIndex = active ? knownDevices.findIndex(item => item.serial === active.serial) : -1;
     centerIndex = selectedIndex >= 0 ? selectedIndex : activeIndex >= 0 ? activeIndex : Math.max(0, knownDevices.findIndex(item => item.paired));
     centerKey = knownDevices[centerIndex]?.serial || knownDevices[centerIndex]?.endpoint || knownDevices[centerIndex]?.pairingEndpoint || '';
     renderDevices();
-    if ((payload.pairingServices || 0) > 0) {
-      setProgress(100, `扫描完成，发现 ${payload.pairingServices} 台可配对设备`);
-    } else {
-      setProgress(100, '未发现可配对服务，请在手机上打开配对码页面后重试');
-    }
-    serviceNode.textContent = `扫描完成 · 发现 ${knownDevices.length} 台设备`;
-    await delay((payload.pairingServices || 0) > 0 ? 650 : 1800);
+    setProgress(100, (payload.pairingServices || 0) > 0 ? `扫描完成，发现 ${payload.pairingServices} 台可配对设备` : '未发现可配对服务，请在手机上打开配对码页面后重试');
+    serviceNode.textContent = `扫描完成 · 发现 ${scanCandidates.length} 台设备`;
+    renderScanResults();
   } catch (error) {
     setProgress(100, error.message || '局域网扫描失败');
     serviceNode.textContent = error.message;
-    await delay(1800);
+    scanResultsCount.textContent = '扫描失败';
+    scanDeviceList.innerHTML = `<p class="scan-empty">${esc(error.message || '局域网扫描失败')}</p>`;
+    scanResults.hidden = false;
   } finally {
     clearInterval(progressTimer);
-    if (scanDialog.open) scanDialog.close();
     scanButton.disabled = false;
+    scanAgainButton.disabled = false;
     isScanning = false;
   }
 }
+
+function renderScanResults() {
+  const discovered = scanCandidates;
+  scanResultsCount.textContent = `扫描结果 · ${discovered.length} 台设备`;
+  if (!discovered.length) {
+    scanDeviceList.innerHTML = '<p class="scan-empty">未发现设备。请在手机无线调试页面打开配对码页面后重新扫描。</p>';
+  } else {
+    scanDeviceList.innerHTML = discovered.map((device, index) => {
+      const title = device.model || device.name || device.product || endpointLabel(device.pairingEndpoint || device.endpoint);
+      const endpoint = device.pairingEndpoint || device.endpoint || '';
+      const action = device.paired ? '已配对' : device.pairingEndpoint ? '输入配对码' : '等待配对服务';
+      const canPair = !device.paired && Boolean(device.pairingEndpoint);
+      return `<button type="button" class="scan-device-row" data-scan-device="${index}" ${canPair ? '' : 'disabled'}><span class="scan-device-copy"><strong>${esc(title)}</strong><small>${esc(endpoint || '未发现配对端口')}</small></span><span class="scan-device-action">${action}</span></button>`;
+    }).join('');
+  }
+  scanResults.hidden = false;
+}
+
+scanDeviceList.addEventListener('click', event => {
+  const button = event.target.closest('[data-scan-device]');
+  if (!button) return;
+  const device = scanCandidates[Number(button.dataset.scanDevice)];
+  if (device?.pairingEndpoint && !device.paired) openPairDialog(device);
+});
+scanAgainButton.addEventListener('click', scanDevices);
 
 function openPairDialog(device) {
   pairingEndpoint = device.pairingEndpoint || '';
@@ -1221,7 +1252,8 @@ async function connectPairedDevice(device, button) {
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.error || '连接设备失败');
-    knownDevices = payload.devices || [];
+    scanCandidates = payload.devices || scanCandidates;
+    knownDevices = (payload.devices || []).filter(item => item.paired);
     centerIndex = Math.max(0, knownDevices.findIndex(item => item.endpoint === payload.endpoint || item.serial === payload.endpoint));
     centerKey = knownDevices[centerIndex]?.serial || knownDevices[centerIndex]?.endpoint || '';
     renderDevices();
@@ -1548,6 +1580,7 @@ pairForm.addEventListener('submit', async event => {
     centerIndex = Math.max(0, knownDevices.findIndex(item=>item.serial===payload.endpoint));
     centerKey = knownDevices[centerIndex]?.serial || '';
     renderDevices();
+    if (scanDialog.open) renderScanResults();
     serviceNode.textContent = '配对成功 · 已保存到容器并自动连接';
   } catch (error) {
     pairError.textContent = /配对失败|连接失败|配对已成功/.test(error.message) ? error.message : `配对失败，请检查后重试：${error.message}`;

@@ -32,6 +32,8 @@ const english = {
   '确认删除': 'Delete device', '正在删除…': 'Deleting…', '关闭': 'Close', '语言设置': 'Language', '界面语言': 'Display language',
   '中文': '中文', 'English': 'English', '保存并重新配对': 'Save and re-pair',
   '正在扫描局域网设备': 'Scanning the local network', '正在初始化局域网发现…': 'Initializing local discovery…',
+  '扫描结果': 'Scan results', '扫描失败': 'Scan failed', '重新扫描': 'Scan again', '输入配对码': 'Enter pairing code', '等待配对服务': 'Waiting for pairing service',
+  '未发现配对端口': 'Pairing port not found', '已配对': 'Paired', '未发现设备。请在手机无线调试页面打开配对码页面后重新扫描。': 'No devices found. Open the pairing-code screen in Wireless debugging and scan again.',
   '正在查询 Android 配对服务…': 'Checking Android pairing services…', '正在查询无线调试连接服务…': 'Checking Wireless debugging connection services…',
   '正在等待局域网设备响应…': 'Waiting for devices on the local network…', '正在合并已配对与新设备…': 'Combining paired and new devices…',
   '请保持手机“使用配对码配对设备”页面开启': 'Keep the phone’s pairing-code screen open.', '知道了': 'Got it',
@@ -144,6 +146,10 @@ function translateString(value) {
   if (translated === undefined) {
     let match = trimmed.match(/^扫描完成 · 发现 (\d+) 台设备$/);
     if (match) translated = `Scan complete · found ${match[1]} devices`;
+    match = trimmed.match(/^扫描结果 · (\d+) 台设备$/);
+    if (match) translated = `Scan results · ${match[1]} devices`;
+    match = trimmed.match(/^正在配对 (.+)。请输入手机显示的配对码。$/);
+    if (match) translated = `Pairing ${match[1]}. Enter the code shown on the phone.`;
     match = trimmed.match(/^扫描完成，发现 (\d+) 台可配对设备$/);
     if (match) translated = `Scan complete · found ${match[1]} devices available to pair`;
     match = trimmed.match(/^已传输 (\d+) 个文件$/);

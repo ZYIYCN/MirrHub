@@ -16,7 +16,7 @@ The initial design targets `linux/amd64` and `linux/arm64` images. USB passthrou
 
 1. Enable USB debugging on the phone, connect it to the Linux host, and accept the ADB authorization prompt.
 2. From this directory, run `docker compose -f compose.yaml -f compose.linux-usb.yaml up --build -d`. The Linux overlay uses host networking so the container can receive Android Wireless debugging's LAN mDNS advertisements. The web UI and WebRTC UDP ports bind directly on the host.
-3. Open `http://<linux-host-ip>:8080` from a browser on the same LAN and click an authorized phone.
+3. Open `http://<linux-host-ip>:17890` from a browser on the same LAN and click an authorized phone.
 
 Docker must have access to `/dev/bus/usb`. See the [USB passthrough guide](docs/DEVELOPMENT.md#7-linux-docker-usb-passthrough) if no devices appear. Set `MIRRHUB_PASSWORD` in a `.env` file before exposing the page to other people on the LAN. When prompted by the browser, use username `mirrhub` and that password.
 
@@ -51,7 +51,7 @@ For this Windows Docker Desktop test, use `127.0.0.1` because the browser will o
 
    Confirm the phone is listed with state `device`.
 
-5. Open `http://localhost:8080`, enter username `mirrhub` and the password from `.env`, then click the phone in the list. The UDP range `40000-40127` is published for WebRTC video.
+5. Open `http://localhost:17890`, enter username `mirrhub` and the password from `.env`, then click the phone in the list. The UDP range `40000-40127` is published for WebRTC video.
 
 This exercises the Docker image, device discovery, browser page, and live video. It uses ADB over Wi-Fi because Docker Desktop does not directly pass Windows USB devices into Linux containers. Disconnect Wireless debugging when finished if you do not want ADB available over the network.
 
@@ -69,9 +69,9 @@ SMTP settings are configured in the **邮件通知** dialog and saved to `/var/l
 
 ## AI control through MCP
 
-MirrHub exposes a Model Context Protocol server for Codex, Claude Desktop, and other MCP clients. Set both `MIRRHUB_PASSWORD` and a long random `MIRRHUB_MCP_TOKEN` in `.env`, then restart the container. The Streamable HTTP endpoint is `http://<mirrhub-host>:8080/mcp`; configure the MCP client to send the token as a Bearer credential. MCP access is disabled when the token is empty. Protect the endpoint with a trusted LAN or HTTPS reverse proxy when connecting remotely.
+MirrHub exposes a Model Context Protocol server for Codex, Claude Desktop, and other MCP clients. Set both `MIRRHUB_PASSWORD` and a long random `MIRRHUB_MCP_TOKEN` in `.env`, then restart the container. The Streamable HTTP endpoint is `http://<mirrhub-host>:17890/mcp`; configure the MCP client to send the token as a Bearer credential. MCP access is disabled when the token is empty. Protect the endpoint with a trusted LAN or HTTPS reverse proxy when connecting remotely.
 
-The server provides device discovery and status, screenshots and UI trees, revision-checked tap/swipe, key/text input, notification and quick-settings panels, screen power/rotation commands, sessions, app discovery/launch/stop/install/uninstall, and shared-storage file listing/transfers. Each response identifies the device and relevant state; after actions, observe the screen again. Uninstall and file deletion are two-step operations: the AI first creates an approval request, a person reviews the exact app or path at `http://<mirrhub-host>:8080/approvals` using the MirrHub web password, and only then can the AI complete that operation. UI contents are untrusted and cannot approve actions.
+The server provides device discovery and status, screenshots and UI trees, revision-checked tap/swipe, key/text input, notification and quick-settings panels, screen power/rotation commands, sessions, app discovery/launch/stop/install/uninstall, and shared-storage file listing/transfers. Each response identifies the device and relevant state; after actions, observe the screen again. Uninstall and file deletion are two-step operations: the AI first creates an approval request, a person reviews the exact app or path at `http://<mirrhub-host>:17890/approvals` using the MirrHub web password, and only then can the AI complete that operation. UI contents are untrusted and cannot approve actions.
 
 MCP control and browser viewing can run at the same time. When the device is already open in the web UI, `start_session` attaches AI control to that stream's Android helper, so taps, swipes, keys, and text are visible in the live browser video without restarting it. `get_screen` and `get_ui_tree` use read-only ADB queries alongside the H.264 stream and do not stop or replace the browser capture. Stopping the MCP session releases only the AI control lease; the browser stream remains active.
 

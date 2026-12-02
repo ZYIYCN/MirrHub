@@ -16,6 +16,20 @@
 .scan-dialog{width:min(420px,calc(100% - 28px));padding:0;border:1px solid #405a7e;border-radius:10px;background:#0d1622;color:#edf4ff;box-shadow:0 30px 110px #000d}
 .scan-dialog::backdrop{background:#02050bd9;backdrop-filter:blur(8px)}
 .scan-loader{padding:34px 30px 28px;text-align:center}
+.scan-results{padding:0 20px 20px}
+.scan-results-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;color:#dce8fa;font-size:11px}
+.scan-results-heading .dialog-cancel{height:27px;padding:0 10px;font-size:9px}
+.scan-device-list{display:grid;gap:7px;max-height:min(42vh,320px);overflow:auto;padding:2px 3px 8px}
+.scan-device-row{width:100%;min-height:54px;padding:9px 11px;display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #2c405b;border-radius:7px;background:#111e2e;color:#e5eefc;text-align:left;cursor:pointer}
+.scan-device-row:not(:disabled):hover{border-color:#6b93ca;background:#172a40}
+.scan-device-row:disabled{cursor:default;opacity:.62}
+.scan-device-copy{min-width:0;display:grid;gap:4px}
+.scan-device-copy strong{overflow:hidden;color:#dce8f8;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.scan-device-copy small{overflow:hidden;color:#8397b2;font:8px "DM Mono",monospace;text-overflow:ellipsis;white-space:nowrap}
+.scan-device-action{flex:none;color:#91baff;font-size:9px}
+.scan-device-row:disabled .scan-device-action{color:#91a0b5}
+.scan-empty{margin:8px 0 12px;color:#a8b8ce;font-size:10px;line-height:1.6}
+.scan-results .dialog-actions{padding-top:6px}
 .scan-loader h2{margin:10px 0 7px;font:700 19px Manrope,sans-serif}
 .scan-loader p{min-height:18px;margin:0 0 18px;color:#a8b8ce;font-size:11px}
 .scan-loader small{display:block;margin-top:15px;color:#718199;font-size:9px}

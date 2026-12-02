@@ -85,7 +85,7 @@ func main() {
 		return
 	}
 
-	addr := env("MIRRHUB_HTTP_ADDR", "0.0.0.0:8080")
+	addr := env("MIRRHUB_HTTP_ADDR", "0.0.0.0:17890")
 	server := &http.Server{
 		Addr:              addr,
 		Handler:           service.Handler(),

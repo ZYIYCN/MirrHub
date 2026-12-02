@@ -29,7 +29,7 @@ RUN apt-get update \
     && mkdir -p /root/.android /var/lib/mirrhub
 COPY --from=build /out/mirrhub /usr/local/bin/mirrhub
 COPY --from=build /out/mirrhub-capture.jar /usr/local/share/mirrhub/capture.jar
-ENV MIRRHUB_HTTP_ADDR=0.0.0.0:8080 \
+ENV MIRRHUB_HTTP_ADDR=0.0.0.0:17890 \
     MIRRHUB_CAPTURE_HELPER=/usr/local/share/mirrhub/capture.jar \
     MIRRHUB_SETTINGS_PATH=/var/lib/mirrhub/settings.json \
     MIRRHUB_PAIRED_PATH=/var/lib/mirrhub/paired.json \
@@ -41,6 +41,6 @@ ENV MIRRHUB_HTTP_ADDR=0.0.0.0:8080 \
     MIRRHUB_MAX_FPS=30 \
     MIRRHUB_WEBRTC_UDP_MIN=40000 \
     MIRRHUB_WEBRTC_UDP_MAX=40127
-EXPOSE 8080/tcp 40000-40127/udp
+EXPOSE 17890/tcp 40000-40127/udp
 VOLUME ["/root/.android", "/var/lib/mirrhub"]
 ENTRYPOINT ["/usr/local/bin/mirrhub"]
