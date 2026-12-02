@@ -61,7 +61,7 @@ The device gallery uses Three.js `CSS3DRenderer` with native DOM cards so video,
 
 The selected device's bottom panel also shows ADB-reported CPU, memory, battery, Wi-Fi, mobile-data, and SIM status, plus WebRTC round-trip delay while streaming. The action row can open the system dialer, messaging app, and settings; install a validated APK; transfer files to `Download/EasyPhoneShare`; and browse/download files from shared storage. File transfers currently stage through the container's temporary directory and are limited to 2 GiB per request.
 
-SMTP settings are configured in the **邮件通知** dialog and saved to `/var/lib/easyphone/email.json` in the persistent data volume. EasyPhone can email device disconnects and best-effort incoming call/SMS detections. Call/SMS detection uses ADB-visible Android system state and notifications without installing a companion APK, so availability varies by Android version and vendor ROM. Protect the EasyPhone page with `EASYPHONE_PASSWORD` before configuring SMTP credentials.
+SMTP settings are configured in the **邮件通知** dialog and saved to `/var/lib/easyphone/email.json` in the persistent data volume. EasyPhone can email device disconnects and best-effort missed-call/SMS detections. SMS records are checked every 5 seconds and missed calls every 15 seconds only for devices with the corresponding notification enabled. Queries use persisted date/ID cursors, a bounded ADB worker pool, four-second timeouts, and per-device failure backoff. Detection reads ADB-visible Android content providers without installing a companion APK, so availability varies by Android version and vendor ROM. Protect the EasyPhone page with `EASYPHONE_PASSWORD` before configuring SMTP credentials.
 
 ## AI control through MCP
 

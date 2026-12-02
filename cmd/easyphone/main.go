@@ -41,9 +41,9 @@ func main() {
 	if maxSessions > app.MaxConcurrentSessionsLimit {
 		maxSessions = app.MaxConcurrentSessionsLimit
 	}
-	maxSize := envInt("EASYPHONE_MAX_SIZE", 0)
-	bitrate := envInt("EASYPHONE_BITRATE", 8_000_000)
-	maxFPS := envInt("EASYPHONE_MAX_FPS", 0)
+	maxSize := envInt("EASYPHONE_MAX_SIZE", 1920)
+	bitrate := envInt("EASYPHONE_BITRATE", 12_000_000)
+	maxFPS := envInt("EASYPHONE_MAX_FPS", 30)
 	udpMin := envInt("EASYPHONE_WEBRTC_UDP_MIN", 40000)
 	udpMax := envInt("EASYPHONE_WEBRTC_UDP_MAX", 40127)
 	if udpMin < 1 || udpMax < udpMin || udpMax > 65535 {

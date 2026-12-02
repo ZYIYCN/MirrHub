@@ -667,11 +667,6 @@ func (s *Service) stream(current *session) {
 		if s.cfg.Logger != nil {
 			s.cfg.Logger.Printf("session %s for device %s starting EasyPhone Android capture helper (max-size=%d, bitrate=%d, max-fps=%d)", current.id, current.serial, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
 		}
-		displayWidth, displayHeight, displayErr := s.cfg.ADB.DisplaySize(current.ctx, current.serial)
-		if displayErr != nil {
-			s.failSession(current, fmt.Errorf("could not monitor Android display orientation: %w", displayErr))
-			return
-		}
 		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(current.ctx, current.serial, current.id, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
 		if err != nil {
 			s.failSession(current, err)
@@ -706,31 +701,6 @@ func (s *Service) stream(current *session) {
 			return
 		}
 		var orientationRestart atomic.Bool
-		watchCtx, stopOrientationWatch := context.WithCancel(current.ctx)
-		go func() {
-			ticker := time.NewTicker(1500 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-watchCtx.Done():
-					return
-				case <-ticker.C:
-					width, height, err := s.cfg.ADB.DisplaySize(watchCtx, current.serial)
-					if err != nil || (width == displayWidth && height == displayHeight) {
-						continue
-					}
-					orientationRestart.Store(true)
-					current.mu.Lock()
-					current.status = "reconnecting"
-					current.message = "检测到手机屏幕方向变化，正在调整实时画面"
-					current.mu.Unlock()
-					if cmd.Process != nil {
-						_ = cmd.Process.Kill()
-					}
-					return
-				}
-			}
-		}()
 		firstPacket := true
 		current.setControlWriter(stdin)
 		s.attachAISessionToBrowser(current)
@@ -740,6 +710,17 @@ func (s *Service) stream(current *session) {
 				return current.ctx.Err()
 			}
 			if frame.CodecFlags&controlResponseFlag != 0 {
+				if frame.CodecFlags&^controlResponseFlag == controlResponseDisplayChanged {
+					orientationRestart.Store(true)
+					current.mu.Lock()
+					current.status = "reconnecting"
+					current.message = "检测到手机屏幕方向变化，正在调整实时画面"
+					current.mu.Unlock()
+					if cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
+					return nil
+				}
 				s.recordAIControlResponse(current.serial, frame.CodecFlags, frame.Data)
 				current.sendControlResponse(frame.CodecFlags, frame.Data)
 				return nil
@@ -775,7 +756,6 @@ func (s *Service) stream(current *session) {
 			_ = stdin.Close()
 		}
 		waitErr := cmd.Wait()
-		stopOrientationWatch()
 		current.clearControlWriter(stdin)
 		_ = stdin.Close()
 		cleanup()

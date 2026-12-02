@@ -7,6 +7,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -143,6 +145,7 @@ public final class Main {
         Object inputSurface = null;
         Object displayToken = null;
         Object virtualDisplay = null;
+        DisplayWatcher displayWatcher = null;
         boolean codecStarted = false;
         FileOutputStream videoOutput = new FileOutputStream(FileDescriptor.out);
         try {
@@ -200,12 +203,24 @@ public final class Main {
 
             codecClass.getMethod("start").invoke(codec);
             codecStarted = true;
+            displayWatcher = new DisplayWatcher(context, videoOutput);
+            try {
+                displayWatcher.start();
+                System.err.println(TAG + ": display-change listener ready");
+            } catch (Throwable watcherError) {
+                System.err.println(TAG + ": display-change listener unavailable: " + rootCause(watcherError));
+                displayWatcher.close();
+                displayWatcher = null;
+            }
             System.err.println(TAG + ": capture started " + sourceWidth + "x" + sourceHeight
                     + " -> " + outputWidth + "x" + outputHeight + " @ " + bitrate
                     + " bps, maxFps=" + maxFps);
             System.err.flush();
             drain(codecClass, codec, videoOutput);
         } finally {
+            if (displayWatcher != null) {
+                displayWatcher.close();
+            }
             if (virtualDisplay != null) {
                 try {
                     virtualDisplay.getClass().getMethod("release").invoke(virtualDisplay);
@@ -258,6 +273,8 @@ public final class Main {
             Object codecList = listClass.getConstructor(int.class).newInstance(allCodecs);
             Object infos = listClass.getMethod("getCodecInfos").invoke(codecList);
             int count = java.lang.reflect.Array.getLength(infos);
+            List<Object> encoderInfos = new ArrayList<Object>();
+            Set<String> seenEncoderNames = new HashSet<String>();
             for (int i = 0; i < count; i++) {
                 Object info = java.lang.reflect.Array.get(infos, i);
                 if (!((Boolean) info.getClass().getMethod("isEncoder").invoke(info)).booleanValue()) {
@@ -274,7 +291,19 @@ public final class Main {
                 if (!supportsAVC) {
                     continue;
                 }
+                String encoderName = (String) info.getClass().getMethod("getName").invoke(info);
+                if (seenEncoderNames.add(encoderName)) {
+                    encoderInfos.add(info);
+                }
+            }
+            Collections.sort(encoderInfos, new Comparator<Object>() {
+                @Override
+                public int compare(Object left, Object right) {
+                    return Integer.compare(encoderPriority(left), encoderPriority(right));
+                }
+            });
 
+            for (Object info : encoderInfos) {
                 String name = (String) info.getClass().getMethod("getName").invoke(info);
                 Object videoCapabilities = null;
                 try {
@@ -285,7 +314,15 @@ public final class Main {
                     System.err.println(TAG + ": could not query AVC capabilities for " + name + ": " + rootCause(error));
                 }
                 if (videoCapabilities == null) {
-                    unreportedNames.add(name);
+                    for (int frameRate : frameRates) {
+                        for (VideoSize size : sizes) {
+                            EncoderConfig configured = tryConfigureEncoder(codecClass, formatClass, name,
+                                    size, frameRate, bitrate);
+                            if (configured != null) {
+                                return configured;
+                            }
+                        }
+                    }
                 } else {
                     boolean reportedSupportedSize = false;
                     Method supportsSize = videoCapabilities.getClass().getMethod(
@@ -308,7 +345,15 @@ public final class Main {
                     if (!reportedSupportedSize) {
                         System.err.println(TAG + ": codec " + name
                                 + " reports no supported AVC size/rate in the requested range; trying conservative sizes anyway");
-                        unreportedNames.add(name);
+                        for (int frameRate : frameRates) {
+                            for (VideoSize size : sizes) {
+                                EncoderConfig configured = tryConfigureEncoder(codecClass, formatClass, name,
+                                        size, frameRate, bitrate);
+                                if (configured != null) {
+                                    return configured;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -332,6 +377,31 @@ public final class Main {
         }
         throw new IllegalStateException("no H.264 encoder accepted a supported size and frame rate (requested "
                 + targetWidth + "x" + targetHeight + ", maxFps=" + maxFps + ")");
+    }
+
+    private static int encoderPriority(Object info) {
+        try {
+            String name = ((String) info.getClass().getMethod("getName").invoke(info)).toLowerCase();
+            try {
+                boolean hardware = ((Boolean) info.getClass().getMethod("isHardwareAccelerated").invoke(info))
+                        .booleanValue();
+                if (hardware) {
+                    return 0;
+                }
+                boolean software = ((Boolean) info.getClass().getMethod("isSoftwareOnly").invoke(info))
+                        .booleanValue();
+                return software ? 2 : 1;
+            } catch (NoSuchMethodException unavailableOnOlderAndroid) {
+                return isKnownSoftwareEncoder(name) ? 2 : 0;
+            }
+        } catch (Throwable error) {
+            return 1;
+        }
+    }
+
+    private static boolean isKnownSoftwareEncoder(String name) {
+        return name.startsWith("omx.google.") || name.startsWith("c2.android.")
+                || name.startsWith("c2.google.");
     }
 
     private static EncoderConfig tryConfigureEncoder(Class<?> codecClass, Class<?> formatClass, String name,

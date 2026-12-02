@@ -215,6 +215,24 @@ func (c *Client) DeviceStatus(ctx context.Context, serial string) (map[string]an
 	return parseDeviceStatus(string(output)), nil
 }
 
+// DeviceStatusCore reads frequently changing fields without querying CPU and telephony dumps.
+func (c *Client) DeviceStatusCore(ctx context.Context, serial string) (map[string]any, error) {
+	output, err := c.shell(ctx, serial, "sh", "-c", "echo BATTERY; dumpsys battery; echo WIFI; dumpsys wifi; echo CONNECTIVITY; dumpsys connectivity; echo MEMORY; cat /proc/meminfo; echo SPACE; df -k /sdcard")
+	if err != nil {
+		return nil, err
+	}
+	return parseDeviceStatus(string(output)), nil
+}
+
+// DeviceStatusExtended reads slower, more expensive CPU and telephony fields.
+func (c *Client) DeviceStatusExtended(ctx context.Context, serial string) (map[string]any, error) {
+	output, err := c.shell(ctx, serial, "sh", "-c", "echo CPU; dumpsys cpuinfo; echo SIM:; getprop gsm.sim.state; dumpsys telephony.registry")
+	if err != nil {
+		return nil, err
+	}
+	return parseDeviceStatus(string(output)), nil
+}
+
 // Screenshot captures the current default display as a PNG image.
 func (c *Client) Screenshot(ctx context.Context, serial string) ([]byte, error) {
 	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {

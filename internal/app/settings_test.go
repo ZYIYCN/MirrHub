@@ -8,7 +8,7 @@ import (
 
 func TestSettingsStorePersistsPerDevice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	defaults := DeviceSettings{MaxSize: 0, Bitrate: 8_000_000, MaxFPS: 0}
+	defaults := DeviceSettings{MaxSize: 1920, Bitrate: 12_000_000, MaxFPS: 30}
 	store, err := NewSettingsStore(path, defaults)
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +35,7 @@ func TestSettingsStorePersistsPerDevice(t *testing.T) {
 
 func TestValidateDeviceSettings(t *testing.T) {
 	valid := []DeviceSettings{
+		{MaxSize: 1920, Bitrate: 12_000_000, MaxFPS: 30},
 		{MaxSize: 0, Bitrate: 8_000_000, MaxFPS: 0},
 		{MaxSize: 720, Bitrate: 500_000, MaxFPS: 10},
 		{MaxSize: 4096, Bitrate: 50_000_000, MaxFPS: 120},

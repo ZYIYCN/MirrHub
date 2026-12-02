@@ -1,6 +1,7 @@
 package adb
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net"
@@ -37,7 +38,11 @@ func (c *Client) List(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("adb devices failed: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	lines := strings.Split(string(output), "\n")
+	return parseDeviceList(string(output)), nil
+}
+
+func parseDeviceList(output string) []Device {
+	lines := strings.Split(output, "\n")
 	devices := make([]Device, 0, len(lines))
 	for _, line := range lines {
 		fields := strings.Fields(strings.TrimSpace(line))
@@ -59,7 +64,64 @@ func (c *Client) List(ctx context.Context) ([]Device, error) {
 		}
 		devices = append(devices, device)
 	}
-	return devices, nil
+	return devices
+}
+
+// TrackDevices delivers complete ADB device snapshots and restarts the tracker if adb exits.
+func (c *Client) TrackDevices(ctx context.Context, onUpdate func([]Device)) {
+	for ctx.Err() == nil {
+		cmd := exec.CommandContext(ctx, c.path, "track-devices", "-l")
+		stdout, err := cmd.StdoutPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err == nil {
+			scanner := bufio.NewScanner(stdout)
+			var snapshot strings.Builder
+			hasHeader := false
+			for scanner.Scan() {
+				line := scanner.Text()
+				if strings.TrimSpace(line) == "" {
+					if hasHeader {
+						onUpdate(parseDeviceList(snapshot.String()))
+						snapshot.Reset()
+						hasHeader = false
+					}
+					continue
+				}
+				if strings.HasPrefix(strings.TrimSpace(line), "List of devices attached") {
+					if hasHeader {
+						onUpdate(parseDeviceList(snapshot.String()))
+						snapshot.Reset()
+					}
+					hasHeader = true
+				}
+				if hasHeader {
+					snapshot.WriteString(line)
+					snapshot.WriteByte('\n')
+				}
+			}
+			if hasHeader {
+				onUpdate(parseDeviceList(snapshot.String()))
+			}
+			_ = cmd.Wait()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return
+		case <-timer.C:
+		}
+	}
 }
 
 func (c *Client) Discover(ctx context.Context) ([]MDNSService, error) {

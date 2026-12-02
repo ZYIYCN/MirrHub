@@ -347,6 +347,7 @@ func (s *Service) autoConnectPaired(ctx context.Context) {
 		}
 		return
 	}
+	s.updateDeviceInventory(devices)
 	connected := make(map[string]adb.Device, len(devices))
 	connectedAddresses := make(map[string]bool, len(devices))
 	for _, device := range devices {

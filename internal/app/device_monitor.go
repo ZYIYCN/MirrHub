@@ -26,28 +26,66 @@ func (s *Service) monitorConnections(ctx context.Context) {
 	}
 }
 
+func (s *Service) monitorADBDevices(ctx context.Context) {
+	s.cfg.ADB.TrackDevices(ctx, s.updateDeviceInventory)
+}
+
 func (s *Service) monitorDeviceStatus(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	s.refreshDeviceStatus(ctx, true)
+	cycle := 0
 	for {
-		s.refreshDeviceStatus(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			cycle++
+			s.refreshDeviceStatus(ctx, cycle%4 == 0)
 		}
 	}
 }
 
-func (s *Service) refreshDeviceStatus(ctx context.Context) {
-	listCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	devices, err := s.cfg.ADB.List(listCtx)
-	cancel()
+func (s *Service) refreshDeviceStatus(ctx context.Context, includeExtended bool) {
+	devices, err := s.listDevices(ctx)
 	if err != nil {
 		return
 	}
-	s.storeDeviceInventory(devices)
 
+	var workers sync.WaitGroup
+	limit := make(chan struct{}, 8)
+	for _, device := range devices {
+		if device.State != "device" {
+			continue
+		}
+		device := device
+		limit <- struct{}{}
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() { <-limit }()
+			statusCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			status, statusErr := s.cfg.ADB.DeviceStatusCore(statusCtx, device.Serial)
+			if statusErr != nil {
+				return
+			}
+			s.cacheStatus(device.Serial, status)
+			if includeExtended {
+				extendedCtx, extendedCancel := context.WithTimeout(ctx, 8*time.Second)
+				defer extendedCancel()
+				extended, extendedErr := s.cfg.ADB.DeviceStatusExtended(extendedCtx, device.Serial)
+				if extendedErr == nil {
+					s.cacheStatus(device.Serial, extended)
+				}
+			}
+		}()
+	}
+	workers.Wait()
+}
+
+func (s *Service) updateDeviceInventory(devices []adb.Device) {
+	s.storeDeviceInventory(devices)
 	ready := make(map[string]bool, len(devices))
 	for _, device := range devices {
 		if device.State == "device" {
@@ -73,28 +111,6 @@ func (s *Service) refreshDeviceStatus(ctx context.Context) {
 			s.closeSession(current)
 		}
 	}
-
-	var workers sync.WaitGroup
-	for _, device := range devices {
-		if device.State != "device" {
-			continue
-		}
-		device := device
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			statusCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			status, statusErr := s.cfg.ADB.DeviceStatus(statusCtx, device.Serial)
-			if statusErr != nil {
-				return
-			}
-			s.deviceMu.Lock()
-			s.deviceStatuses[device.Serial] = cachedDeviceStatus{values: status, updatedAt: time.Now().UTC()}
-			s.deviceMu.Unlock()
-		}()
-	}
-	workers.Wait()
 }
 
 func (s *Service) listDevices(ctx context.Context) ([]adb.Device, error) {
@@ -139,10 +155,18 @@ func (s *Service) cachedStatus(serial string) (map[string]any, bool) {
 
 func (s *Service) cacheStatus(serial string, status map[string]any) {
 	values := make(map[string]any, len(status))
+	s.deviceMu.Lock()
+	if previous, ok := s.deviceStatuses[serial]; ok {
+		for key, value := range previous.values {
+			values[key] = value
+		}
+	}
 	for key, value := range status {
+		if value == nil || value == "unknown" {
+			continue
+		}
 		values[key] = value
 	}
-	s.deviceMu.Lock()
 	s.deviceStatuses[serial] = cachedDeviceStatus{values: values, updatedAt: time.Now().UTC()}
 	s.deviceMu.Unlock()
 }

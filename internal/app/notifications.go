@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/easyphone/easyphone/internal/adb"
@@ -82,8 +83,10 @@ func (s *Service) startMonitoring() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.monitorCancel = cancel
 	go s.monitorConnections(ctx)
+	go s.monitorADBDevices(ctx)
 	go s.monitorDeviceStatus(ctx)
 	go s.monitorDevices(ctx)
+	go s.monitorPhoneEvents(ctx)
 }
 
 func (s *Service) monitorDevices(ctx context.Context) {
@@ -103,7 +106,7 @@ func (s *Service) monitorDevices(ctx context.Context) {
 			previous = make(map[string]bool)
 			continue
 		}
-		devices, err := s.cfg.ADB.List(ctx)
+		devices, err := s.listDevices(ctx)
 		if err != nil {
 			continue
 		}
@@ -111,43 +114,6 @@ func (s *Service) monitorDevices(ctx context.Context) {
 		for _, device := range devices {
 			if device.State == "device" {
 				current[device.Serial] = true
-				prefs := s.settings.DeviceEmailSettings(device.Serial)
-				if prefs.To == "" {
-					continue
-				}
-				cursor, exists := s.settings.PhoneEventCursor(device.Serial)
-				if !exists {
-					initial := time.Now().Add(-10 * time.Second).UnixMilli()
-					cursor = PhoneEventCursor{CallDate: initial, SMSDate: initial}
-					if err := s.settings.PutPhoneEventCursor(device.Serial, cursor); err != nil {
-						s.logPhoneEventError(device.Serial, "cursor initialization", err)
-						continue
-					}
-				}
-				started := time.Now()
-				queryCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				calls, callErr := s.cfg.ADB.RecentMissedCalls(queryCtx, device.Serial, cursor.CallDate)
-				cancel()
-				if callErr != nil {
-					s.logPhoneEventError(device.Serial, "missed calls", callErr)
-				} else if err := s.processPhoneEvents(device, "未接来电", calls, true, prefs.NotifyCall, &cursor); err != nil {
-					s.logPhoneEventError(device.Serial, "missed call delivery", err)
-				}
-				if s.cfg.Logger != nil {
-					s.cfg.Logger.Printf("phone event poll device=%s type=missed_calls rows=%d duration=%s enabled=%t", device.Serial, len(calls), time.Since(started).Round(time.Millisecond), prefs.NotifyCall)
-				}
-				started = time.Now()
-				queryCtx, cancel = context.WithTimeout(ctx, 20*time.Second)
-				messages, smsErr := s.cfg.ADB.RecentSMS(queryCtx, device.Serial, cursor.SMSDate)
-				cancel()
-				if smsErr != nil {
-					s.logPhoneEventError(device.Serial, "SMS", smsErr)
-				} else if err := s.processPhoneEvents(device, "新短信", messages, false, prefs.NotifySMS, &cursor); err != nil {
-					s.logPhoneEventError(device.Serial, "SMS delivery", err)
-				}
-				if s.cfg.Logger != nil {
-					s.cfg.Logger.Printf("phone event poll device=%s type=sms rows=%d duration=%s enabled=%t", device.Serial, len(messages), time.Since(started).Round(time.Millisecond), prefs.NotifySMS)
-				}
 			}
 		}
 		if initialized {
@@ -164,6 +130,234 @@ func (s *Service) monitorDevices(ctx context.Context) {
 		}
 		previous = current
 		initialized = true
+	}
+}
+
+const (
+	smsPollInterval        = 5 * time.Second
+	missedCallPollInterval = 15 * time.Second
+	phoneQueryTimeout      = 4 * time.Second
+	phoneQueryConcurrency  = 8
+	phoneEmailConcurrency  = 4
+	phonePollMaxBackoff    = 60 * time.Second
+)
+
+type phonePollState struct {
+	active       bool
+	nextSMS      time.Time
+	nextCall     time.Time
+	smsFailures  int
+	callFailures int
+}
+
+type phonePollCoordinator struct {
+	mu     sync.Mutex
+	states map[string]*phonePollState
+	slots  chan struct{}
+	email  chan struct{}
+}
+
+func newPhonePollCoordinator() *phonePollCoordinator {
+	return &phonePollCoordinator{
+		states: make(map[string]*phonePollState),
+		slots:  make(chan struct{}, phoneQueryConcurrency),
+		email:  make(chan struct{}, phoneEmailConcurrency),
+	}
+}
+
+func (p *phonePollCoordinator) tryBegin(serial string, prefs DeviceEmailSettings, now time.Time) (bool, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	state := p.states[serial]
+	if state == nil {
+		state = &phonePollState{}
+		p.states[serial] = state
+	}
+	if state.active {
+		return false, false
+	}
+	doSMS := prefs.NotifySMS && !now.Before(state.nextSMS)
+	doCall := prefs.NotifyCall && !now.Before(state.nextCall)
+	if !doSMS && !doCall {
+		return false, false
+	}
+	state.active = true
+	if doSMS {
+		state.nextSMS = now.Add(smsPollInterval)
+	}
+	if doCall {
+		state.nextCall = now.Add(missedCallPollInterval)
+	}
+	return doSMS, doCall
+}
+
+func (p *phonePollCoordinator) finish(serial string, didSMS bool, smsErr error, didCall bool, callErr error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	state := p.states[serial]
+	if state == nil {
+		return
+	}
+	now := time.Now()
+	if didSMS {
+		if smsErr == nil {
+			state.smsFailures = 0
+		} else {
+			state.smsFailures++
+			state.nextSMS = now.Add(phonePollBackoff(smsPollInterval, state.smsFailures))
+		}
+	}
+	if didCall {
+		if callErr == nil {
+			state.callFailures = 0
+		} else {
+			state.callFailures++
+			state.nextCall = now.Add(phonePollBackoff(missedCallPollInterval, state.callFailures))
+		}
+	}
+	state.active = false
+}
+
+func phonePollBackoff(base time.Duration, failures int) time.Duration {
+	if failures < 1 {
+		return base
+	}
+	delay := base
+	for i := 1; i < failures && delay < phonePollMaxBackoff; i++ {
+		delay *= 2
+	}
+	if delay > phonePollMaxBackoff {
+		return phonePollMaxBackoff
+	}
+	return delay
+}
+
+func (s *Service) monitorPhoneEvents(ctx context.Context) {
+	ticker := time.NewTicker(smsPollInterval)
+	defer ticker.Stop()
+	coordinator := newPhonePollCoordinator()
+	for {
+		s.schedulePhoneEventPolls(ctx, coordinator)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) schedulePhoneEventPolls(ctx context.Context, coordinator *phonePollCoordinator) {
+	settings := s.email.Snapshot()
+	if settings.Host == "" || settings.From == "" {
+		return
+	}
+	devices, err := s.listDevices(ctx)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	for _, device := range devices {
+		if device.State != "device" {
+			continue
+		}
+		prefs := s.settings.DeviceEmailSettings(device.Serial)
+		if prefs.To == "" || (!prefs.NotifySMS && !prefs.NotifyCall) {
+			continue
+		}
+		doSMS, doCall := coordinator.tryBegin(device.Serial, prefs, now)
+		if !doSMS && !doCall {
+			continue
+		}
+		device := device
+		go s.pollPhoneEvents(ctx, coordinator, device, doSMS, doCall)
+	}
+}
+
+func (s *Service) pollPhoneEvents(ctx context.Context, coordinator *phonePollCoordinator, device adb.Device, doSMS, doCall bool) {
+	var smsErr, callErr error
+	defer func() { coordinator.finish(device.Serial, doSMS, smsErr, doCall, callErr) }()
+
+	cursor, exists := s.settings.PhoneEventCursor(device.Serial)
+	if !exists {
+		initial := time.Now().Add(-10 * time.Second).UnixMilli()
+		cursor = PhoneEventCursor{CallDate: initial, SMSDate: initial}
+		if err := s.settings.PutPhoneEventCursor(device.Serial, cursor); err != nil {
+			smsErr, callErr = err, err
+			s.logPhoneEventError(device.Serial, "cursor initialization", err)
+			return
+		}
+	}
+
+	var messages, calls []adb.PhoneEvent
+	if doSMS {
+		if !acquirePhoneSlot(ctx, coordinator.slots) {
+			smsErr, callErr = ctx.Err(), ctx.Err()
+			return
+		}
+		started := time.Now()
+		queryCtx, cancel := context.WithTimeout(ctx, phoneQueryTimeout)
+		messages, smsErr = s.cfg.ADB.RecentSMSAfter(queryCtx, device.Serial, cursor.SMSDate, cursor.SMSID)
+		cancel()
+		<-coordinator.slots
+		if s.cfg.Logger != nil {
+			s.cfg.Logger.Printf("phone event poll device=%s type=sms rows=%d duration=%s", device.Serial, len(messages), time.Since(started).Round(time.Millisecond))
+		}
+	}
+	if doCall {
+		if !acquirePhoneSlot(ctx, coordinator.slots) {
+			callErr = ctx.Err()
+			return
+		}
+		started := time.Now()
+		queryCtx, cancel := context.WithTimeout(ctx, phoneQueryTimeout)
+		calls, callErr = s.cfg.ADB.RecentMissedCallsAfter(queryCtx, device.Serial, cursor.CallDate, cursor.CallID)
+		cancel()
+		<-coordinator.slots
+		if s.cfg.Logger != nil {
+			s.cfg.Logger.Printf("phone event poll device=%s type=missed_calls rows=%d duration=%s", device.Serial, len(calls), time.Since(started).Round(time.Millisecond))
+		}
+	}
+
+	if doSMS {
+		if smsErr != nil {
+			s.logPhoneEventError(device.Serial, "SMS", smsErr)
+		} else if len(messages) > 0 {
+			if !acquirePhoneSlot(ctx, coordinator.email) {
+				smsErr = ctx.Err()
+				return
+			}
+			err := s.processPhoneEvents(device, "新短信", messages, false, true, &cursor)
+			<-coordinator.email
+			if err != nil {
+				smsErr = err
+				s.logPhoneEventError(device.Serial, "SMS delivery", err)
+			}
+		}
+	}
+	if doCall {
+		if callErr != nil {
+			s.logPhoneEventError(device.Serial, "missed calls", callErr)
+		} else if len(calls) > 0 {
+			if !acquirePhoneSlot(ctx, coordinator.email) {
+				callErr = ctx.Err()
+				return
+			}
+			err := s.processPhoneEvents(device, "未接来电", calls, true, true, &cursor)
+			<-coordinator.email
+			if err != nil {
+				callErr = err
+				s.logPhoneEventError(device.Serial, "missed call delivery", err)
+			}
+		}
+	}
+}
+
+func acquirePhoneSlot(ctx context.Context, slots chan struct{}) bool {
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 

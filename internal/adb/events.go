@@ -20,14 +20,23 @@ var rowIndexPattern = regexp.MustCompile(`^\d+\s+`)
 
 // RecentMissedCalls reads missed calls newer than afterMillis through the ADB shell identity.
 func (c *Client) RecentMissedCalls(ctx context.Context, serial string, afterMillis int64) ([]PhoneEvent, error) {
+	return c.RecentMissedCallsAfter(ctx, serial, afterMillis, 0)
+}
+
+// RecentMissedCallsAfter reads only records after the persisted date/id cursor.
+func (c *Client) RecentMissedCallsAfter(ctx context.Context, serial string, afterMillis, afterID int64) ([]PhoneEvent, error) {
 	if afterMillis < 0 {
 		return nil, fmt.Errorf("invalid phone event cursor")
 	}
+	if afterID < 0 {
+		return nil, fmt.Errorf("invalid phone event ID")
+	}
 	after := strconv.FormatInt(afterMillis, 10)
+	id := strconv.FormatInt(afterID, 10)
 	callsOutput, err := c.shell(ctx, serial,
 		"content", "query", "--uri", "content://call_log/calls",
 		"--projection", "_id:number:date:type",
-		"--where", "type=3 AND date >= "+after,
+		"--where", "type=3 AND (date > "+after+" OR (date = "+after+" AND _id > "+id+"))",
 		"--sort", "date ASC")
 	if err != nil {
 		return nil, fmt.Errorf("read missed call log: %w", err)
@@ -37,14 +46,23 @@ func (c *Client) RecentMissedCalls(ctx context.Context, serial string, afterMill
 
 // RecentSMS reads received SMS newer than afterMillis through the ADB shell identity.
 func (c *Client) RecentSMS(ctx context.Context, serial string, afterMillis int64) ([]PhoneEvent, error) {
+	return c.RecentSMSAfter(ctx, serial, afterMillis, 0)
+}
+
+// RecentSMSAfter reads only records after the persisted date/id cursor.
+func (c *Client) RecentSMSAfter(ctx context.Context, serial string, afterMillis, afterID int64) ([]PhoneEvent, error) {
 	if afterMillis < 0 {
 		return nil, fmt.Errorf("invalid phone event cursor")
 	}
+	if afterID < 0 {
+		return nil, fmt.Errorf("invalid phone event ID")
+	}
 	after := strconv.FormatInt(afterMillis, 10)
+	id := strconv.FormatInt(afterID, 10)
 	smsOutput, err := c.shell(ctx, serial,
 		"content", "query", "--uri", "content://sms/inbox",
 		"--projection", "_id:address:date:body",
-		"--where", "date >= "+after,
+		"--where", "date > "+after+" OR (date = "+after+" AND _id > "+id+")",
 		"--sort", "date ASC")
 	if err != nil {
 		return nil, fmt.Errorf("read SMS inbox: %w", err)
