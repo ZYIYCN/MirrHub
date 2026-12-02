@@ -13,6 +13,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -152,8 +153,11 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("POST /api/connect", s.connectPairedDevice)
 	mux.HandleFunc("GET /api/devices/{serial}/settings", s.getDeviceSettings)
 	mux.HandleFunc("PUT /api/devices/{serial}/settings", s.putDeviceSettings)
+	mux.HandleFunc("DELETE /api/devices/{serial}", s.deleteDevice)
 	mux.HandleFunc("GET /api/settings/concurrency", s.getConcurrencySettings)
 	mux.HandleFunc("PUT /api/settings/concurrency", s.putConcurrencySettings)
+	mux.HandleFunc("GET /api/settings/language", s.getLanguageSettings)
+	mux.HandleFunc("PUT /api/settings/language", s.putLanguageSettings)
 	mux.HandleFunc("GET /api/devices/{serial}/status", s.deviceStatus)
 	mux.HandleFunc("GET /api/devices/{serial}/files", s.phoneFiles)
 	mux.HandleFunc("GET /api/devices/{serial}/files/download", s.downloadPhoneFile)
@@ -234,7 +238,7 @@ func (s *Service) index(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name != "app.js" && name != "particle-field.js" && name != "style.css" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" && name != "liquidGL.js" {
+	if name != "app.js" && name != "i18n.js" && name != "particle-field.js" && name != "style.css" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" && name != "liquidGL.js" {
 		http.NotFound(w, r)
 		return
 	}
@@ -329,6 +333,62 @@ func (s *Service) putDeviceSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, settings)
 }
 
+func (s *Service) deleteDevice(w http.ResponseWriter, r *http.Request) {
+	selector := r.PathValue("serial")
+	if selector == "" || strings.ContainsAny(selector, "\x00\r\n/") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device serial is required"})
+		return
+	}
+	saved, paired := s.paired.Find(selector)
+	serials := []string{selector}
+	if paired {
+		for _, value := range []string{saved.Serial, saved.Endpoint, saved.Address} {
+			if value != "" && !slices.Contains(serials, value) {
+				serials = append(serials, value)
+			}
+		}
+	}
+	s.mu.RLock()
+	active := make([]*session, 0)
+	for _, current := range s.sessions {
+		if slices.Contains(serials, current.serial) {
+			active = append(active, current)
+		}
+	}
+	s.mu.RUnlock()
+	for _, current := range active {
+		s.closeSession(current)
+	}
+	if err := s.settings.DeleteDevices(serials...); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除设备配置失败：" + err.Error()})
+		return
+	}
+	if _, err := s.paired.Delete(selector); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "删除已配对设备失败：" + err.Error()})
+		return
+	}
+	for _, serial := range serials {
+		if strings.Contains(serial, ":") {
+			if err := s.cfg.ADB.Disconnect(r.Context(), serial); err != nil && s.cfg.Logger != nil {
+				s.cfg.Logger.Printf("disconnect deleted device %s failed: %v", serial, err)
+			}
+		}
+	}
+	s.deviceMu.Lock()
+	filtered := s.deviceInventory[:0]
+	for _, device := range s.deviceInventory {
+		if !slices.Contains(serials, device.Serial) {
+			filtered = append(filtered, device)
+		}
+	}
+	s.deviceInventory = filtered
+	for _, serial := range serials {
+		delete(s.deviceStatuses, serial)
+	}
+	s.deviceMu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "device": selector})
+}
+
 func (s *Service) getConcurrencySettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"maxConcurrentSessions": s.settings.MaxConcurrentSessions()})
 }
@@ -349,6 +409,28 @@ func (s *Service) putConcurrencySettings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"maxConcurrentSessions": request.MaxConcurrentSessions})
+}
+
+func (s *Service) getLanguageSettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"language": s.settings.Language()})
+}
+
+func (s *Service) putLanguageSettings(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var request struct {
+		Language string `json:"language"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid language setting"})
+		return
+	}
+	if err := s.settings.PutLanguage(request.Language); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"language": s.settings.Language()})
 }
 
 func (s *Service) knownDevice(ctx context.Context, serial string) (bool, error) {

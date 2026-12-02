@@ -30,6 +30,17 @@ func (s *Service) scanDevices(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
+	for _, saved := range s.paired.List() {
+		for _, service := range services {
+			if service.Kind == "pairing" && endpointHost(service.Endpoint) == saved.Address && saved.PairingEndpoint != service.Endpoint {
+				saved.PairingEndpoint = service.Endpoint
+				if persistErr := s.paired.Put(saved); persistErr != nil && s.cfg.Logger != nil {
+					s.cfg.Logger.Printf("save discovered pairing endpoint for %s failed: %v", saved.Address, persistErr)
+				}
+				break
+			}
+		}
+	}
 	devices, err := s.cfg.ADB.List(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
@@ -91,7 +102,14 @@ func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
 	connectedEndpoint := request.ConnectEndpoint
 	var services []adb.MDNSService
 	if connectedEndpoint != "" {
-		if err := s.paired.Put(PairedDevice{Endpoint: connectedEndpoint, Address: endpointHost(connectedEndpoint), Name: endpointHost(connectedEndpoint), PairedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		address := endpointHost(connectedEndpoint)
+		record := PairedDevice{Endpoint: connectedEndpoint, PairingEndpoint: request.Endpoint, Address: address, Name: address, PairedAt: time.Now().UTC().Format(time.RFC3339)}
+		if saved, ok := s.paired.Find(address); ok {
+			record.Name = saved.Name
+			record.Serial = saved.Serial
+			record.PairedAt = saved.PairedAt
+		}
+		if err := s.paired.Put(record); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "配对已成功，但保存设备失败：" + err.Error()})
 			return
 		}
@@ -141,7 +159,7 @@ func (s *Service) pairDevice(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if err := s.paired.Put(PairedDevice{Endpoint: connectedEndpoint, Address: endpointHost(connectedEndpoint), Name: nameOrAddress(name, endpointHost(connectedEndpoint)), Serial: serial, PairedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+	if err := s.paired.Put(PairedDevice{Endpoint: connectedEndpoint, PairingEndpoint: request.Endpoint, Address: endpointHost(connectedEndpoint), Name: nameOrAddress(name, endpointHost(connectedEndpoint)), Serial: serial, PairedAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -274,6 +292,9 @@ func (s *Service) deviceCards(connected []adb.Device, discovered []adb.MDNSServi
 		}
 		card.Paired = true
 		card.Endpoint = saved.Endpoint
+		if saved.PairingEndpoint != "" {
+			card.Pairing = saved.PairingEndpoint
+		}
 		card.Serial = saved.Serial
 		if saved.Name != "" {
 			card.Name = saved.Name

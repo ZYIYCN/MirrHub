@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import {CSS3DObject, CSS3DRenderer} from 'three/addons/renderers/CSS3DRenderer.js';
 import {createDeviceSignalField} from './particle-field.js';
 import liquidGL from './liquidGL.js';
+import {initializeI18n, getLanguage, setLanguage} from './i18n.js';
+
+await initializeI18n();
 
 const galleryViewport = document.querySelector('#gallery-viewport');
 const galleryRoot = document.querySelector('#gallery-root');
@@ -43,6 +46,7 @@ const saveConcurrencyButton = document.querySelector('#save-concurrency-button')
 const concurrencyStatus = document.querySelector('#concurrency-status');
 const controlStatus = document.querySelector('#control-status');
 const systemCommand = document.querySelector('#system-command');
+document.querySelector('.control-row').append(systemCommand);
 const emailForm = document.querySelector('#email-form');
 const fileDialog = document.querySelector('#file-dialog');
 const transferDialog = document.querySelector('#transfer-dialog');
@@ -100,6 +104,22 @@ let carouselAnimationFrame = 0;
 carouselRenderer.domElement.className = 'css3d-renderer';
 galleryRoot.appendChild(carouselRenderer.domElement);
 document.querySelector('#email-settings-host').append(emailForm);
+document.querySelector('.email-recipient-heading span')?.remove();
+document.querySelector('#email-form > .dialog-note')?.remove();
+document.querySelector('.device-settings-sections').insertAdjacentHTML('afterbegin', '<section class="settings-section device-config-section"><h3>设备配置</h3><div class="settings-fields"><label class="wide">设备 IP 地址<input id="setting-device-ip" type="text" inputmode="url" placeholder="10.0.0.116"></label><label>连接端口<input id="setting-connect-port" type="number" min="1" max="65535" inputmode="numeric" placeholder="43559"></label><label>配对端口<input id="setting-pairing-port" type="number" min="1" max="65535" inputmode="numeric" placeholder="37123"></label></div><div class="settings-actions"><span id="device-config-status" class="settings-status">选择设备</span><button type="button" id="re-pair-device-button" class="command-button">保存并重新配对</button></div></section>');
+document.querySelector('.device-danger-section').insertAdjacentHTML('beforebegin', '<section class="settings-section language-settings-section"><h3>语言设置</h3><div class="settings-fields settings-fields-single"><label>界面语言<select id="setting-language"><option value="zh-CN">中文</option><option value="en">English</option></select></label></div><div class="settings-actions"><span id="language-settings-status" class="settings-status">已保存</span></div></section>');
+document.querySelector('#setting-language').value = getLanguage();
+document.querySelector('#setting-language').addEventListener('change', async event => {
+  const status = document.querySelector('#language-settings-status');
+  status.textContent = '正在保存…';
+  try {
+    await setLanguage(event.currentTarget.value);
+    status.textContent = '已保存';
+  } catch (error) {
+    status.textContent = error.message;
+    event.currentTarget.value = getLanguage();
+  }
+});
 
 function initializeDockGlass() {
   if (dockGlass || !deviceDockGlass || deviceDock.classList.contains('hidden')) return;
@@ -475,6 +495,8 @@ function renderDevices() {
   }
   galleryEmpty.classList.toggle('visible', knownDevices.length === 0);
   if (knownDevices.length === 0) {
+    centerIndex = 0;
+    centerKey = '';
     active = null;
     deviceDock.classList.remove('hidden');
     deviceDock.classList.add('empty-dock');
@@ -482,12 +504,14 @@ function renderDevices() {
     return;
   }
   deviceDock.classList.remove('empty-dock');
+  if (!centerKey) centerIndex = Math.floor(knownDevices.length / 2);
   centerIndex = Math.max(0, Math.min(centerIndex, knownDevices.length - 1));
   if (centerKey) {
     const index = knownDevices.findIndex(device => device.serial === centerKey || device.endpoint === centerKey || device.pairingEndpoint === centerKey);
     if (index >= 0) centerIndex = index;
   }
   const selected = knownDevices[centerIndex];
+  centerKey = selected.serial || selected.endpoint || selected.pairingEndpoint || '';
   active = sessions.get(selected?.serial) || null;
   if (!selected?.serial || !['device', 'streaming'].includes(selected.state)) {
     for (const id of ['status-cpu','status-memory','status-battery','status-wifi','status-mobile','status-sim','status-latency']) setStatusValue(id, selected ? '离线' : '不可用');
@@ -801,6 +825,18 @@ function centerDeviceSerial() {
   return knownDevices[centerIndex]?.serial || '';
 }
 
+function centerDeviceIdentifier() {
+  const device = knownDevices[centerIndex];
+  return device?.serial || device?.endpoint || device?.pairingEndpoint || '';
+}
+
+function endpointParts(endpoint) {
+  if (!endpoint) return {ip:'', port:''};
+  const split = endpoint.lastIndexOf(':');
+  if (split < 0) return {ip:endpoint.replace(/^\[|\]$/g, ''), port:''};
+  return {ip:endpoint.slice(0, split).replace(/^\[|\]$/g, ''), port:endpoint.slice(split + 1)};
+}
+
 async function refreshTelemetry(serial = selectedSerial()) {
   if (!serial || knownDevices[centerIndex]?.serial !== serial) return;
   const request = ++telemetryRequest;
@@ -1067,7 +1103,7 @@ async function loadEmailRecipient(serial) {
 }
 
 async function saveEmailRecipient() {
-  const serial = centerDeviceSerial();
+  const serial = centerDeviceIdentifier();
   const status = document.querySelector('#email-recipient-status');
   if (!serial) {
     status.textContent = '请先选择设备';
@@ -1271,6 +1307,20 @@ addDeviceButton.addEventListener('click', () => {
 });
 deviceSettingsButton.addEventListener('click', async () => {
   const serial = selectedSerial();
+  const identifier = centerDeviceIdentifier();
+  const device = knownDevices[centerIndex];
+  document.querySelector('#delete-device-button').disabled = !identifier;
+  saveSettingsButton.disabled = !serial;
+  document.querySelector('#setting-device-ip').disabled = !identifier;
+  document.querySelector('#setting-connect-port').disabled = !identifier;
+  document.querySelector('#setting-pairing-port').disabled = !identifier;
+  document.querySelector('#re-pair-device-button').disabled = !identifier;
+  const endpoint = endpointParts(device?.endpoint || device?.serial || '');
+  const pairing = endpointParts(device?.pairingEndpoint || '');
+  document.querySelector('#setting-device-ip').value = endpoint.ip || pairing.ip || endpointParts(device?.serial || '').ip;
+  document.querySelector('#setting-connect-port').value = endpoint.port;
+  document.querySelector('#setting-pairing-port').value = pairing.port;
+  document.querySelector('#device-config-status').textContent = identifier ? (device?.paired ? '已保存的设备配置' : '尚未配对的设备') : '请先选择设备';
   if (serial) {
     try { await loadDeviceSettings(serial); }
     catch (error) { setSettingsStatus(error.message, true); }
@@ -1284,9 +1334,72 @@ deviceSettingsButton.addEventListener('click', async () => {
   } catch (error) {
     document.querySelector('#email-error').textContent = error.message;
   }
-  try { await loadEmailRecipient(centerDeviceSerial()); }
+  try { await loadEmailRecipient(identifier); }
   catch (error) { document.querySelector('#email-recipient-status').textContent = error.message; }
   deviceSettingsDialog.showModal();
+});
+document.querySelector('#re-pair-device-button').addEventListener('click', () => {
+  const ip = document.querySelector('#setting-device-ip').value.trim().replace(/^\[|\]$/g, '');
+  const connectPort = Number(document.querySelector('#setting-connect-port').value);
+  const pairingPort = Number(document.querySelector('#setting-pairing-port').value);
+  const validPort = port => Number.isInteger(port) && port >= 1 && port <= 65535;
+  const status = document.querySelector('#device-config-status');
+  if (!validIPAddress(ip)) { status.textContent = '请输入有效的设备 IP 地址'; return; }
+  if (!validPort(connectPort) || !validPort(pairingPort)) { status.textContent = '连接端口和配对端口需为 1 到 65535'; return; }
+  pairingAddress = ip;
+  pairingEndpoint = endpointForIP(ip, pairingPort);
+  manualConnectEndpoint = endpointForIP(ip, connectPort);
+  pairCode.value = '';
+  pairError.textContent = '';
+  pairDeviceHint.textContent = `设备 ${ip}：将使用配对端口 ${pairingPort} 配对，成功后连接端口 ${connectPort}。请输入手机无线调试页面当前显示的配对码。`;
+  pairDialog.showModal();
+  pairCode.focus();
+});
+document.querySelector('#delete-device-button').addEventListener('click', () => {
+  const serial = centerDeviceIdentifier();
+  if (!serial) return;
+  const device = knownDevices.find(item => item.serial === serial);
+  document.querySelector('#delete-device-name').textContent = device?.model || device?.name || serial;
+  document.querySelector('#delete-device-error').textContent = '';
+  document.querySelector('#confirm-delete-device-button').dataset.serial = serial;
+  document.querySelector('#confirm-delete-device-button').disabled = false;
+  document.querySelector('#confirm-delete-device-button').textContent = '确认删除';
+  document.querySelector('#device-delete-confirm-dialog').showModal();
+});
+document.querySelector('#confirm-delete-device-button').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const serial = button.dataset.serial;
+  if (!serial) return;
+  button.disabled = true;
+  button.textContent = '正在删除…';
+  document.querySelector('#delete-device-error').textContent = '';
+  try {
+    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}`, {method:'DELETE'});
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '删除设备失败');
+    document.querySelector('#device-delete-confirm-dialog').close();
+    deviceSettingsDialog.close();
+    const session = sessions.get(serial);
+    if (session) {
+      sessions.delete(serial);
+      if (session.monitor) clearInterval(session.monitor);
+      if (session.connectTimeout) clearTimeout(session.connectTimeout);
+      session.pc.close();
+      session.video.srcObject = null;
+      session.viewer.remove();
+    }
+    knownDevices = knownDevices.filter(device => device.serial !== serial && device.endpoint !== serial && device.pairingEndpoint !== serial);
+    centerIndex = Math.max(0, Math.min(centerIndex, knownDevices.length - 1));
+    centerKey = knownDevices[centerIndex]?.serial || knownDevices[centerIndex]?.endpoint || knownDevices[centerIndex]?.pairingEndpoint || '';
+    active = sessions.get(centerKey) || null;
+    renderDevices();
+    serviceNode.textContent = '设备已删除';
+    await refreshDevices();
+  } catch (error) {
+    document.querySelector('#delete-device-error').textContent = error.message;
+    button.disabled = false;
+    button.textContent = '确认删除';
+  }
 });
 addDeviceForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -1402,7 +1515,7 @@ document.querySelector('#email-test').addEventListener('click', async () => {
   status.textContent = '正在测试 SMTP…';
   try {
     await saveEmailSettings();
-    const serial = centerDeviceSerial();
+    const serial = centerDeviceIdentifier();
     if (!serial) throw new Error('请先选择主设备并设置收件邮箱');
     const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/email-recipient/test`, {method:'POST'});
     const payload = await response.json();

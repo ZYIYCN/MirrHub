@@ -8,15 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
 type PairedDevice struct {
-	Endpoint string `json:"endpoint"`
-	Address  string `json:"address"`
-	Name     string `json:"name"`
-	Serial   string `json:"serial,omitempty"`
-	PairedAt string `json:"pairedAt"`
+	Endpoint        string `json:"endpoint"`
+	PairingEndpoint string `json:"pairingEndpoint,omitempty"`
+	Address         string `json:"address"`
+	Name            string `json:"name"`
+	Serial          string `json:"serial,omitempty"`
+	PairedAt        string `json:"pairedAt"`
 }
 
 type pairedFile struct {
@@ -72,6 +74,17 @@ func (s *PairedStore) List() []PairedDevice {
 	return devices
 }
 
+func (s *PairedStore) Find(selector string) (PairedDevice, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for address, device := range s.devices {
+		if selector == device.Serial || selector == device.Endpoint || selector == device.PairingEndpoint || selector == address || selector == device.Address {
+			return device, true
+		}
+	}
+	return PairedDevice{}, false
+}
+
 func (s *PairedStore) Put(device PairedDevice) error {
 	if err := validateEndpoint(device.Endpoint); err != nil {
 		return err
@@ -103,6 +116,42 @@ func (s *PairedStore) Put(device PairedDevice) error {
 		return fmt.Errorf("persist paired devices: %w", err)
 	}
 	return nil
+}
+
+func (s *PairedStore) Delete(serial string) (bool, error) {
+	if strings.TrimSpace(serial) == "" {
+		return false, errors.New("device serial is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var key string
+	var previous PairedDevice
+	for address, device := range s.devices {
+		if device.Serial == serial || device.Endpoint == serial || device.PairingEndpoint == serial || address == serial || device.Address == serial || address == endpointHost(serial) {
+			key, previous = address, device
+			break
+		}
+	}
+	if key == "" {
+		return false, nil
+	}
+	delete(s.devices, key)
+	data, err := json.MarshalIndent(pairedFile{Version: 1, Devices: s.listLocked()}, "", "  ")
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(s.path), 0o700)
+	}
+	if err == nil {
+		err = os.WriteFile(s.path+".tmp", data, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(s.path+".tmp", s.path)
+	}
+	if err != nil {
+		s.devices[key] = previous
+		_ = os.Remove(s.path + ".tmp")
+		return false, fmt.Errorf("persist paired devices: %w", err)
+	}
+	return true, nil
 }
 
 func (s *PairedStore) listLocked() []PairedDevice {

@@ -43,6 +43,7 @@ type settingsFile struct {
 	EmailSettings         map[string]DeviceEmailSettings `json:"emailSettings,omitempty"`
 	PhoneEventCursors     map[string]PhoneEventCursor    `json:"phoneEventCursors,omitempty"`
 	MaxConcurrentSessions int                            `json:"maxConcurrentSessions,omitempty"`
+	Language              string                         `json:"language,omitempty"`
 }
 
 type SettingsStore struct {
@@ -53,6 +54,7 @@ type SettingsStore struct {
 	emailSettings         map[string]DeviceEmailSettings
 	phoneEventCursors     map[string]PhoneEventCursor
 	maxConcurrentSessions int
+	language              string
 }
 
 func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency ...int) (*SettingsStore, error) {
@@ -73,6 +75,7 @@ func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency .
 		emailSettings:         make(map[string]DeviceEmailSettings),
 		phoneEventCursors:     make(map[string]PhoneEventCursor),
 		maxConcurrentSessions: concurrency,
+		language:              "zh-CN",
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -130,7 +133,31 @@ func NewSettingsStore(path string, defaults DeviceSettings, defaultConcurrency .
 		}
 		store.maxConcurrentSessions = min(saved.MaxConcurrentSessions, MaxConcurrentSessionsLimit)
 	}
+	if saved.Language == "en" {
+		store.language = "en"
+	}
 	return store, nil
+}
+
+func (s *SettingsStore) Language() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.language
+}
+
+func (s *SettingsStore) PutLanguage(language string) error {
+	if language != "zh-CN" && language != "en" {
+		return errors.New("language must be zh-CN or en")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.language
+	s.language = language
+	if err := s.persistLocked(); err != nil {
+		s.language = previous
+		return err
+	}
+	return nil
 }
 
 func (s *SettingsStore) MaxConcurrentSessions() int {
@@ -180,6 +207,50 @@ func (s *SettingsStore) Put(serial string, settings DeviceSettings) error {
 			s.devices[serial] = previous
 		} else {
 			delete(s.devices, serial)
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *SettingsStore) DeleteDevice(serial string) error {
+	return s.DeleteDevices(serial)
+}
+
+func (s *SettingsStore) DeleteDevices(serials ...string) error {
+	for _, serial := range serials {
+		if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
+			return errors.New("a valid device serial is required")
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previousDevices := make(map[string]DeviceSettings)
+	previousEmail := make(map[string]DeviceEmailSettings)
+	previousCursors := make(map[string]PhoneEventCursor)
+	for _, serial := range serials {
+		if value, ok := s.devices[serial]; ok {
+			previousDevices[serial] = value
+		}
+		if value, ok := s.emailSettings[serial]; ok {
+			previousEmail[serial] = value
+		}
+		if value, ok := s.phoneEventCursors[serial]; ok {
+			previousCursors[serial] = value
+		}
+		delete(s.devices, serial)
+		delete(s.emailSettings, serial)
+		delete(s.phoneEventCursors, serial)
+	}
+	if err := s.persistLocked(); err != nil {
+		for serial, value := range previousDevices {
+			s.devices[serial] = value
+		}
+		for serial, value := range previousEmail {
+			s.emailSettings[serial] = value
+		}
+		for serial, value := range previousCursors {
+			s.phoneEventCursors[serial] = value
 		}
 		return err
 	}
@@ -282,6 +353,7 @@ func (s *SettingsStore) persistLocked() error {
 		EmailSettings:         s.emailSettings,
 		PhoneEventCursors:     s.phoneEventCursors,
 		MaxConcurrentSessions: s.maxConcurrentSessions,
+		Language:              s.language,
 	}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode device settings: %w", err)

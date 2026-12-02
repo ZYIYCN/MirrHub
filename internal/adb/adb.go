@@ -171,6 +171,19 @@ func (c *Client) Connect(ctx context.Context, endpoint string) error {
 	return nil
 }
 
+func (c *Client) Disconnect(ctx context.Context, serial string) error {
+	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
+		return fmt.Errorf("invalid ADB serial")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, c.path, "disconnect", serial).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("ADB disconnect failed: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
 func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, maxSize, bitrate, maxFPS int) (*exec.Cmd, func(), error) {
 	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
 		return nil, nil, fmt.Errorf("invalid ADB serial")
