@@ -69,6 +69,7 @@ func main() {
 		UDPMin:       uint16(udpMin),
 		UDPMax:       uint16(udpMax),
 		ICEHost:      iceHost,
+		Username:     env("MIRRHUB_USERNAME", "mirrhub"),
 		Password:     os.Getenv("MIRRHUB_PASSWORD"),
 		Logger:       logger,
 	})

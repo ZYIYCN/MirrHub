@@ -30,12 +30,13 @@ services:
       - mirrhub-data:/var/lib/mirrhub
     environment:
       MIRRHUB_HTTP_ADDR: "0.0.0.0:17890"
-      MIRRHUB_PASSWORD: "replace-with-a-strong-password"
+      MIRRHUB_USERNAME: "${MIRRHUB_USERNAME:-mirrhub}"
+      MIRRHUB_PASSWORD: "${MIRRHUB_PASSWORD:?Set a strong password in .env}"
       MIRRHUB_MCP_TOKEN: ""
       MIRRHUB_MAX_SESSIONS: "12"
       MIRRHUB_WEBRTC_UDP_MIN: "40000"
       MIRRHUB_WEBRTC_UDP_MAX: "40127"
-      MIRRHUB_ICE_HOST_CANDIDATE: "192.168.1.20"
+      MIRRHUB_ICE_HOST_CANDIDATE: "${MIRRHUB_ICE_HOST_CANDIDATE:-}"
 
 volumes:
   mirrhub-adb:
@@ -43,6 +44,16 @@ volumes:
 ```
 
 Set `MIRRHUB_ICE_HOST_CANDIDATE` to the Docker host's LAN IPv4 address, reachable from the browser's device. Use `127.0.0.1` only when the browser is on the same computer. This value must be an IP address, not a hostname. `MIRRHUB_PASSWORD` protects the web interface; set a strong password. Set `MIRRHUB_MCP_TOKEN` only if you use the MCP endpoint.
+
+Before starting, create a `.env` file in the same directory, for example:
+
+```dotenv
+MIRRHUB_USERNAME=admin
+MIRRHUB_PASSWORD=replace-with-a-long-random-password
+MIRRHUB_ICE_HOST_CANDIDATE=192.168.1.20
+```
+
+`MIRRHUB_USERNAME` sets the web login account name and defaults to `mirrhub`. `MIRRHUB_PASSWORD` is its password. `.env` is ignored by Git; do not commit real credentials.
 
 Start MirrHub from the directory containing `compose.yaml`:
 
@@ -53,7 +64,7 @@ docker compose ps
 docker compose logs -f mirrhub
 ```
 
-Open `http://<docker-host-ip>:17890/` in a browser. Use `mirrhub` as the username and the value of `MIRRHUB_PASSWORD` as the password. If the page cannot be reached, check that the host firewall allows TCP 17890 and UDP 40000–40127, and that Docker or the NAS actually publishes those ports.
+Open `http://<docker-host-ip>:17890/` in a browser. Use the value of `MIRRHUB_USERNAME` as the username (`mirrhub` when unset) and the value of `MIRRHUB_PASSWORD` as the password. If the page cannot be reached, check that the host firewall allows TCP 17890 and UDP 40000–40127, and that Docker or the NAS actually publishes those ports.
 
 ### Ports
 
@@ -68,6 +79,7 @@ Do not publish ADB port 5037 to the LAN or Internet. If you change the WebRTC UD
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `MIRRHUB_USERNAME` | `mirrhub` | Web login account name; configurable |
 | `MIRRHUB_PASSWORD` | Empty | Web sign-in password; set this for deployment |
 | `MIRRHUB_MCP_TOKEN` | Empty | MCP endpoint token; optional |
 | `MIRRHUB_ICE_HOST_CANDIDATE` | Automatic | Publicly announced host IPv4 address for WebRTC; set explicitly for access from other devices |
@@ -96,29 +108,33 @@ docker compose exec mirrhub adb devices -l
 
 Do not confuse these phone ports with web port 17890 or the WebRTC UDP range.
 
-### Wired USB debugging on Linux/NAS
+### USB and wireless debugging together on Linux
 
-Direct USB access requires the Docker host to run Linux and the container to access the host's USB devices. The Linux virtual machine used by Windows Docker Desktop generally cannot map USB devices directly into containers; use Android Wireless debugging in that case.
+One MirrHub container on a Linux Docker host can manage USB-connected devices and Android Wireless debugging devices at the same time. Wireless debugging uses the LAN; USB debugging uses the host's `/dev/bus/usb`. They can coexist. Windows Docker Desktop generally cannot map USB devices directly into its Linux container, so use Wireless debugging on Windows.
 
-On Linux, add host networking and a USB device mapping to the Compose service. The repository provides `compose.linux-usb.yaml` as an overlay. Start both files together:
+To enable both connection types on Linux/NAS, use the supplied `compose.linux-usb.yaml` overlay. It enables host networking so ADB can discover wireless devices on the LAN, and maps the host USB device nodes into the container. Start both files together:
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
 ```
 
-This mode uses the host network, so no separate `ports` mapping is used. For a NAS GUI deployment, verify that it supports host networking, mapping `/dev/bus/usb`, and the device rule `c 189:* rwm`. If the GUI does not expose these options, use Compose through the NAS SSH/command line. Enable USB debugging on the phone and accept the computer's RSA debugging authorization prompt.
+This mode uses the host network, so TCP 17890 and UDP 40000–40127 listen directly on the NAS; no Compose `ports` mapping is used. Allow those ports in the NAS firewall. For a NAS GUI deployment, verify that it supports host networking, mapping `/dev/bus/usb`, and the device rule `c 189:* rwm`. If the GUI does not expose these options, use Compose through the NAS SSH/command line.
 
-Verify USB access from the container:
+For a USB phone, enable USB debugging, connect it to the Linux host, and accept its RSA debugging authorization prompt. For a wireless phone, keep it on a reachable LAN, enable Wireless debugging, scan in the MirrHub web UI, select the phone, and enter the pairing code shown by Android. The pairing and connection ports are different. A wireless device appears in the list after pairing and is reconnected in the background afterward.
+
+Verify that USB devices are visible and authorized inside the container:
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml exec mirrhub adb devices -l
 ```
 
+If the Linux host uses wireless devices only, the same host-network overlay is suitable even with no USB phone plugged in. If you prefer the base bridge network, ensure LAN multicast required for ADB wireless discovery can reach the container.
+
 ## NAS deployment notes
 
 - Use `linux/amd64` on x86_64 NAS hardware and `linux/arm64` on ARM64. Docker normally selects the correct variant from the multi-architecture GHCR image.
-- For Wireless debugging, use the Compose configuration with port mappings above.
-- For wired USB debugging, the NAS must support real USB device passthrough and the Linux USB overlay.
+- For USB and Wireless debugging together, use the `compose.linux-usb.yaml` overlay; one service discovers both types.
+- USB-only use also requires USB passthrough. Wireless-only use can use the host-network overlay without a USB phone connected.
 - Allow TCP 17890 and UDP 40000–40127 in the NAS firewall.
 - When accessing the web interface from another LAN device, set `MIRRHUB_ICE_HOST_CANDIDATE` to the NAS LAN IP.
 

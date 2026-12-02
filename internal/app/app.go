@@ -42,6 +42,7 @@ type Config struct {
 	UDPMin       uint16
 	UDPMax       uint16
 	ICEHost      string
+	Username     string
 	Password     string
 	Logger       *log.Logger
 }
@@ -913,13 +914,20 @@ func (s *Service) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		user, password, ok := r.BasicAuth()
-		if !ok || user != "mirrhub" || password != s.cfg.Password {
+		if !ok || user != s.webUsername() || password != s.cfg.Password {
 			w.Header().Set("WWW-Authenticate", `Basic realm="MirrHub", charset="UTF-8"`)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Service) webUsername() string {
+	if username := strings.TrimSpace(s.cfg.Username); username != "" {
+		return username
+	}
+	return "mirrhub"
 }
 
 func (s *Service) cors(next http.Handler) http.Handler {

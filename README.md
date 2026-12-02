@@ -30,12 +30,13 @@ services:
       - mirrhub-data:/var/lib/mirrhub
     environment:
       MIRRHUB_HTTP_ADDR: "0.0.0.0:17890"
-      MIRRHUB_PASSWORD: "请替换为强密码"
+      MIRRHUB_USERNAME: "${MIRRHUB_USERNAME:-mirrhub}"
+      MIRRHUB_PASSWORD: "${MIRRHUB_PASSWORD:?请先在.env中设置强密码}"
       MIRRHUB_MCP_TOKEN: ""
       MIRRHUB_MAX_SESSIONS: "12"
       MIRRHUB_WEBRTC_UDP_MIN: "40000"
       MIRRHUB_WEBRTC_UDP_MAX: "40127"
-      MIRRHUB_ICE_HOST_CANDIDATE: "192.168.1.20"
+      MIRRHUB_ICE_HOST_CANDIDATE: "${MIRRHUB_ICE_HOST_CANDIDATE:-}"
 
 volumes:
   mirrhub-adb:
@@ -43,6 +44,16 @@ volumes:
 ```
 
 将 `MIRRHUB_ICE_HOST_CANDIDATE` 改为运行 Docker 主机的局域网 IPv4 地址，确保浏览器所在设备可以访问该地址。只有在同一台电脑上打开网页时才可填 `127.0.0.1`。该值必须是 IP 地址，不能填域名。`MIRRHUB_PASSWORD` 用于网页身份验证；请设置强密码。只有需要 MCP 接口时才设置 `MIRRHUB_MCP_TOKEN`。
+
+首次启动前，在同一目录创建 `.env` 文件，填写登录用户名和密码，例如：
+
+```dotenv
+MIRRHUB_USERNAME=admin
+MIRRHUB_PASSWORD=replace-with-a-long-random-password
+MIRRHUB_ICE_HOST_CANDIDATE=192.168.1.20
+```
+
+`MIRRHUB_USERNAME` 可自定义网页登录账户名，默认是 `mirrhub`；`MIRRHUB_PASSWORD` 是对应密码。`.env` 已加入忽略规则，不要把实际密码提交到仓库。
 
 在 `compose.yaml` 所在目录启动：
 
@@ -53,7 +64,7 @@ docker compose ps
 docker compose logs -f mirrhub
 ```
 
-浏览器打开 `http://<Docker主机IP>:17890/`，用户名填写 `mirrhub`，密码填写 `MIRRHUB_PASSWORD`。若无法访问，检查主机防火墙是否允许 TCP 17890 和 UDP 40000–40127，以及 NAS/Docker 是否实际发布了这些端口。
+浏览器打开 `http://<Docker主机IP>:17890/`，用户名填写 `MIRRHUB_USERNAME`（未设置时为 `mirrhub`），密码填写 `MIRRHUB_PASSWORD`。若无法访问，检查主机防火墙是否允许 TCP 17890 和 UDP 40000–40127，以及 NAS/Docker 是否实际发布了这些端口。
 
 ### 端口说明
 
@@ -68,6 +79,7 @@ docker compose logs -f mirrhub
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
+| `MIRRHUB_USERNAME` | `mirrhub` | 网页登录账户名，可自定义 |
 | `MIRRHUB_PASSWORD` | 空 | 网页登录密码；部署时应设置 |
 | `MIRRHUB_MCP_TOKEN` | 空 | MCP 接口令牌；按需设置 |
 | `MIRRHUB_ICE_HOST_CANDIDATE` | 自动 | WebRTC 对外通告的主机 IPv4 地址；跨设备访问时建议明确设置 |
@@ -96,29 +108,33 @@ docker compose exec mirrhub adb devices -l
 
 请勿把上述端口与网页端口 17890 或 WebRTC UDP 端口混淆。
 
-### Linux/NAS USB 有线调试
+### Linux 同时连接 USB 有线和无线调试设备
 
-USB 直连要求 Docker 主机本身运行 Linux，且容器可以访问主机 USB 设备。Windows Docker Desktop 的 Linux 虚拟机通常不能直接把 USB 设备映射给容器；此时请使用 Android 无线调试。
+Linux Docker 主机可以让同一个 MirrHub 容器同时管理 USB 有线设备和 Android 无线调试设备，不需要运行两个容器。无线调试走局域网，USB 调试走主机的 `/dev/bus/usb`；两种连接可并存。Windows Docker Desktop 通常无法把 USB 设备直接映射到 Linux 容器，因此 Windows 上使用无线调试。
 
-Linux 可在 Compose 服务中增加 host 网络和 USB 设备映射。项目提供的 `compose.linux-usb.yaml` 是覆盖配置示例；与基础文件一起启动：
+在 Linux/NAS 上同时启用两种方式时，使用项目提供的 `compose.linux-usb.yaml` 覆盖配置。它做两件事：使用 host 网络以便 ADB 在局域网发现无线调试设备，并把 USB 设备节点映射进容器。与基础文件一起启动：
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
 ```
 
-此模式使用主机网络，因此不再单独配置 `ports` 映射。NAS 若通过图形界面部署，请确认其支持 host 网络、映射 `/dev/bus/usb`，以及设备规则 `c 189:* rwm`。若界面不支持，可通过 NAS 的 SSH/命令行使用 Compose。手机需启用 USB 调试并在手机上确认此电脑的 RSA 调试授权。
+此模式使用主机网络，网页 TCP 17890 和 WebRTC UDP 40000–40127 会直接监听在 NAS 主机上，因此不配置 Compose `ports` 映射；仍需在 NAS 防火墙中放行这些端口。NAS 若通过图形界面部署，请确认其支持 host 网络、映射 `/dev/bus/usb`，以及设备规则 `c 189:* rwm`。若界面不支持，可通过 NAS 的 SSH/命令行使用上述 Compose 命令。
 
-USB 模式下可在容器中确认设备：
+连接 USB 手机：启用手机的“USB 调试”，插入 Linux 主机，并在手机上确认该主机的 RSA 调试授权。连接无线手机：手机与 NAS 位于互通的局域网，启用“无线调试”，在 MirrHub 网页扫描设备，选择手机并输入配对页面显示的配对码。配对端口和之后的连接端口不同；配对成功的设备才会加入列表。之后服务会在后台重连。
+
+可在容器中检查 USB 设备是否已授权：
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml exec mirrhub adb devices -l
 ```
 
+如果 Linux 主机只连接无线设备，也可以使用这个 host 网络覆盖配置；它同时映射 USB，但无需插入 USB 手机。若坚持使用基础 bridge 网络，需确保 ADB 无线设备发现所需的局域网组播能够到达容器。
+
 ## NAS 部署提示
 
 - x86_64 NAS 选择 `linux/amd64` 镜像；ARM64 NAS 选择 `linux/arm64`。GHCR 的多架构镜像通常由 Docker 自动选择合适版本。
-- 使用无线调试时，采用上面的端口映射 Compose 配置。
-- 使用 USB 有线调试时，NAS 必须提供真正的 USB 设备直通能力，并使用 Linux USB 覆盖配置。
+- USB 和无线设备要同时使用时，采用上面的 `compose.linux-usb.yaml` 配置；同一服务会发现两种连接。
+- 只用 USB 时同样需要 USB 直通；只用无线时可使用 host 网络配置，不必插入 USB 设备。
 - 在 NAS 防火墙中放行网页 TCP 17890 和 WebRTC UDP 40000–40127。
 - 局域网其他设备访问网页时，`MIRRHUB_ICE_HOST_CANDIDATE` 填 NAS 的局域网 IP。
 

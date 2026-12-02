@@ -1430,7 +1430,7 @@ func (s *Service) requireWebAuth(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	u, p, ok := r.BasicAuth()
-	if !ok || u != "mirrhub" || p != s.cfg.Password {
+	if !ok || u != s.webUsername() || p != s.cfg.Password {
 		w.Header().Set("WWW-Authenticate", `Basic realm="MirrHub approvals", charset="UTF-8"`)
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 		return false
