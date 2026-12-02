@@ -103,5 +103,5 @@ For Docker deployments, use Streamable HTTP since the container already owns the
 docker buildx build --platform linux/amd64,linux/arm64 --tag ghcr.io/<owner>/mirrhub:<tag> --push .
 ```
 
-Pushing a `v*` Git tag also triggers the included GitHub Actions workflow, which publishes `linux/amd64` and `linux/arm64` variants to GHCR. USB passthrough still requires a supported Linux Docker host; an ARM image does not provide USB access by itself.
+The included GitHub Actions workflow builds both `linux/amd64` and `linux/arm64` for pull requests, but does not publish PR images. Pushes to `main` or `master` publish branch and commit-SHA tags to GHCR; pushing a `v*` Git tag publishes that version and `latest`. Each published tag is a single multi-platform image, and Docker selects the matching architecture when pulled. USB passthrough still requires a supported Linux Docker host; an ARM image does not provide USB access by itself.
 
