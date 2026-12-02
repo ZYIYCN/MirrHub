@@ -1,0 +1,166 @@
+# MirrHub
+
+[简体中文](README.md) | English
+
+MirrHub is a self-hosted Android device management and live screen streaming service. The server runs continuously and maintains device connections. Open its web interface in a browser to manage and stream multiple phones at the same time.
+
+## Features
+
+- Supports USB debugging and Android Wireless debugging.
+- View, stream, and control devices from a web browser.
+- Supports concurrent streams; the default server limit is 12 devices.
+- Device pairing, settings, and notification configuration are stored persistently.
+- Supports Linux amd64 and arm64. Windows Docker Desktop generally connects to phones through Android Wireless debugging.
+
+## Quick deployment with Docker Compose
+
+Use this on Linux servers, NAS devices, Windows Docker Desktop, or whenever phones connect wirelessly. Save the following as `compose.yaml`:
+
+```yaml
+services:
+  mirrhub:
+    image: ghcr.io/zyiycn/mirrhub:latest
+    container_name: mirrhub
+    restart: unless-stopped
+    ports:
+      - "17890:17890/tcp"
+      - "40000-40127:40000-40127/udp"
+    volumes:
+      - mirrhub-adb:/root/.android
+      - mirrhub-data:/var/lib/mirrhub
+    environment:
+      MIRRHUB_HTTP_ADDR: "0.0.0.0:17890"
+      MIRRHUB_PASSWORD: "replace-with-a-strong-password"
+      MIRRHUB_MCP_TOKEN: ""
+      MIRRHUB_MAX_SESSIONS: "12"
+      MIRRHUB_WEBRTC_UDP_MIN: "40000"
+      MIRRHUB_WEBRTC_UDP_MAX: "40127"
+      MIRRHUB_ICE_HOST_CANDIDATE: "192.168.1.20"
+
+volumes:
+  mirrhub-adb:
+  mirrhub-data:
+```
+
+Set `MIRRHUB_ICE_HOST_CANDIDATE` to the Docker host's LAN IPv4 address, reachable from the browser's device. Use `127.0.0.1` only when the browser is on the same computer. This value must be an IP address, not a hostname. `MIRRHUB_PASSWORD` protects the web interface; set a strong password. Set `MIRRHUB_MCP_TOKEN` only if you use the MCP endpoint.
+
+Start MirrHub from the directory containing `compose.yaml`:
+
+```sh
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs -f mirrhub
+```
+
+Open `http://<docker-host-ip>:17890/` in a browser. Use `mirrhub` as the username and the value of `MIRRHUB_PASSWORD` as the password. If the page cannot be reached, check that the host firewall allows TCP 17890 and UDP 40000–40127, and that Docker or the NAS actually publishes those ports.
+
+### Ports
+
+| Port | Protocol | Purpose |
+| --- | --- | --- |
+| 17890 | TCP | Web interface and HTTP API |
+| 40000–40127 | UDP | WebRTC live video and control media; 128 ports are reserved by default |
+
+Do not publish ADB port 5037 to the LAN or Internet. If you change the WebRTC UDP range, update both `MIRRHUB_WEBRTC_UDP_*` variables, firewall rules, and the Compose port mapping.
+
+### Environment variables
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MIRRHUB_PASSWORD` | Empty | Web sign-in password; set this for deployment |
+| `MIRRHUB_MCP_TOKEN` | Empty | MCP endpoint token; optional |
+| `MIRRHUB_ICE_HOST_CANDIDATE` | Automatic | Publicly announced host IPv4 address for WebRTC; set explicitly for access from other devices |
+| `MIRRHUB_MAX_SESSIONS` | `12` | Maximum concurrent server-side streams |
+| `MIRRHUB_MAX_SIZE` | `1920` | Default maximum video dimension |
+| `MIRRHUB_MAX_FPS` | `30` | Default maximum frame rate |
+| `MIRRHUB_BITRATE` | `12000000` | Default video bitrate in bits per second (12 Mbps) |
+| `MIRRHUB_WEBRTC_UDP_MIN` | `40000` | First WebRTC UDP port |
+| `MIRRHUB_WEBRTC_UDP_MAX` | `40127` | Last WebRTC UDP port |
+
+The concurrency limit selected in the web interface cannot exceed `MIRRHUB_MAX_SESSIONS`. Recreate or update the service with `docker compose up -d` after changing Compose environment variables.
+
+## Connecting Android devices
+
+### Android Wireless debugging
+
+Wireless debugging is suitable for Windows Docker Desktop and NAS devices that cannot pass USB devices through to containers. Enable “Wireless debugging” in Android Developer options, and make sure the phone and Docker host can reach each other on the LAN. In the web interface, scan for devices, select a device, and enter the pairing code shown on the phone's Wireless debugging pairing screen. A device appears in the list only after successful pairing.
+
+You can also pair from inside the container. The pairing port and connection port are different ports shown by the phone:
+
+```sh
+docker compose exec -it mirrhub adb pair <phone-ip>:<pairing-port>
+docker compose exec mirrhub adb connect <phone-ip>:<connect-port>
+docker compose exec mirrhub adb devices -l
+```
+
+Do not confuse these phone ports with web port 17890 or the WebRTC UDP range.
+
+### Wired USB debugging on Linux/NAS
+
+Direct USB access requires the Docker host to run Linux and the container to access the host's USB devices. The Linux virtual machine used by Windows Docker Desktop generally cannot map USB devices directly into containers; use Android Wireless debugging in that case.
+
+On Linux, add host networking and a USB device mapping to the Compose service. The repository provides `compose.linux-usb.yaml` as an overlay. Start both files together:
+
+```sh
+docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
+```
+
+This mode uses the host network, so no separate `ports` mapping is used. For a NAS GUI deployment, verify that it supports host networking, mapping `/dev/bus/usb`, and the device rule `c 189:* rwm`. If the GUI does not expose these options, use Compose through the NAS SSH/command line. Enable USB debugging on the phone and accept the computer's RSA debugging authorization prompt.
+
+Verify USB access from the container:
+
+```sh
+docker compose -f compose.yaml -f compose.linux-usb.yaml exec mirrhub adb devices -l
+```
+
+## NAS deployment notes
+
+- Use `linux/amd64` on x86_64 NAS hardware and `linux/arm64` on ARM64. Docker normally selects the correct variant from the multi-architecture GHCR image.
+- For Wireless debugging, use the Compose configuration with port mappings above.
+- For wired USB debugging, the NAS must support real USB device passthrough and the Linux USB overlay.
+- Allow TCP 17890 and UDP 40000–40127 in the NAS firewall.
+- When accessing the web interface from another LAN device, set `MIRRHUB_ICE_HOST_CANDIDATE` to the NAS LAN IP.
+
+## Persistent data, upgrades, and removal
+
+ADB keys are stored in the `mirrhub-adb` volume. Paired devices, per-device settings, and email configuration are stored in `mirrhub-data`. Keep these volumes when replacing or upgrading the image.
+
+Upgrade to the latest release:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+To pin a release, use an image such as `ghcr.io/zyiycn/mirrhub:v1.0.0`. Check status and logs with:
+
+```sh
+docker compose ps
+docker compose logs -f mirrhub
+```
+
+Stop the service while retaining data:
+
+```sh
+docker compose down
+```
+
+Use `docker compose down -v` only when you intend to permanently remove ADB keys, pairing information, and all persistent configuration.
+
+## Build from source
+
+Clone the repository and run these commands in the project directory:
+
+```sh
+docker compose build
+docker compose up -d
+```
+
+The repository's `compose.yaml` builds from the checked-out source and is intended for development or custom builds. For a regular deployment, use the published GHCR image above. Publishers create multi-architecture images and GitHub Releases only by pushing a `v*` version tag; pushes to `main` or `master` do not publish stable images.
+
+## Support and license
+
+- Issues: [GitHub Issues](https://github.com/ZYIYCN/MirrHub/issues)
+- Releases: [GitHub Releases](https://github.com/ZYIYCN/MirrHub/releases)
+- License: MIT; see [LICENSE](LICENSE)

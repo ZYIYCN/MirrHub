@@ -1,107 +1,166 @@
 # MirrHub
 
-MirrHub is a self-hosted, LAN-accessible Android screen viewer. Android phones connect to a Linux host by USB; a Dockerized service discovers them through ADB and serves a browser UI for live viewing.
+简体中文 | [English](README.en.md)
 
-## License
+MirrHub 是一个自托管的 Android 手机管理与实时投屏服务。服务端常驻运行并维护设备连接，网页通过浏览器访问，可同时管理多台手机。
 
-MirrHub is released under the [MIT License](LICENSE).
+## 功能概览
 
-The initial design targets `linux/amd64` and `linux/arm64` images. USB passthrough is a host configuration requirement: Docker does not make a phone visible unless the Linux host and container can access its USB device nodes.
+- 支持 USB 调试和 Android 无线调试。
+- 在网页中查看设备、投屏并进行控制。
+- 支持多设备同时投屏，默认并发上限为 12。
+- 设备配对、设置和通知配置保存在持久化数据目录中。
+- 支持 Linux amd64 和 arm64；Windows Docker Desktop 通常通过 Android 无线调试连接手机。
 
-## Development documentation
+## 快速部署：Docker Compose
 
-- [Architecture, development plan, and deployment guide](docs/DEVELOPMENT.md)
+适用于 Linux 服务器、NAS、Windows Docker Desktop，以及只通过无线调试连接设备的场景。将以下内容保存为 `compose.yaml`：
 
-## Run on a Linux Docker host
+```yaml
+services:
+  mirrhub:
+    image: ghcr.io/zyiycn/mirrhub:latest
+    container_name: mirrhub
+    restart: unless-stopped
+    ports:
+      - "17890:17890/tcp"
+      - "40000-40127:40000-40127/udp"
+    volumes:
+      - mirrhub-adb:/root/.android
+      - mirrhub-data:/var/lib/mirrhub
+    environment:
+      MIRRHUB_HTTP_ADDR: "0.0.0.0:17890"
+      MIRRHUB_PASSWORD: "请替换为强密码"
+      MIRRHUB_MCP_TOKEN: ""
+      MIRRHUB_MAX_SESSIONS: "12"
+      MIRRHUB_WEBRTC_UDP_MIN: "40000"
+      MIRRHUB_WEBRTC_UDP_MAX: "40127"
+      MIRRHUB_ICE_HOST_CANDIDATE: "192.168.1.20"
 
-1. Enable USB debugging on the phone, connect it to the Linux host, and accept the ADB authorization prompt.
-2. From this directory, run `docker compose -f compose.yaml -f compose.linux-usb.yaml up --build -d`. The Linux overlay uses host networking so the container can receive Android Wireless debugging's LAN mDNS advertisements. The web UI and WebRTC UDP ports bind directly on the host.
-3. Open `http://<linux-host-ip>:17890` from a browser on the same LAN and click an authorized phone.
-
-Docker must have access to `/dev/bus/usb`. See the [USB passthrough guide](docs/DEVELOPMENT.md#7-linux-docker-usb-passthrough) if no devices appear. Set `MIRRHUB_PASSWORD` in a `.env` file before exposing the page to other people on the LAN. When prompted by the browser, use username `mirrhub` and that password.
-
-On Windows Docker Desktop, use the base `compose.yaml` without `compose.linux-usb.yaml`; it starts the web app but does not directly pass through Windows USB devices. For a full local test, connect an Android 11+ phone through Wireless debugging as described below.
-
-```dotenv
-MIRRHUB_PASSWORD=replace-with-a-long-random-password
-MIRRHUB_MCP_TOKEN=replace-with-a-different-long-random-token
-MIRRHUB_ICE_HOST_CANDIDATE=127.0.0.1
+volumes:
+  mirrhub-adb:
+  mirrhub-data:
 ```
 
-For this Windows Docker Desktop test, use `127.0.0.1` because the browser will open the page on the same computer. On a Linux NAS accessed from other LAN devices, set this to the NAS's LAN IP instead.
+将 `MIRRHUB_ICE_HOST_CANDIDATE` 改为运行 Docker 主机的局域网 IPv4 地址，确保浏览器所在设备可以访问该地址。只有在同一台电脑上打开网页时才可填 `127.0.0.1`。该值必须是 IP 地址，不能填域名。`MIRRHUB_PASSWORD` 用于网页身份验证；请设置强密码。只有需要 MCP 接口时才设置 `MIRRHUB_MCP_TOKEN`。
 
-### Windows Docker Desktop test with Android Wireless debugging
-
-1. Start the container with `docker compose up --build -d`.
-2. On the phone, enable **Developer options → Wireless debugging** and choose **Pair device with pairing code**. Keep the phone and PC on the same Wi-Fi network.
-3. In PowerShell, pair the container's ADB client using the pairing IP and port shown on the phone:
-
-   ```powershell
-   docker compose exec -it mirrhub adb pair 192.168.1.50:37123
-   ```
-
-   Enter the pairing code displayed by Android when prompted.
-
-4. On the phone's Wireless debugging page, find its main **IP address & port** (this is a different port from the pairing port), then connect:
-
-   ```powershell
-   docker compose exec mirrhub adb connect 192.168.1.50:39845
-   docker compose exec mirrhub adb devices -l
-   ```
-
-   Confirm the phone is listed with state `device`.
-
-5. Open `http://localhost:17890`, enter username `mirrhub` and the password from `.env`, then click the phone in the list. The UDP range `40000-40127` is published for WebRTC video.
-
-This exercises the Docker image, device discovery, browser page, and live video. It uses ADB over Wi-Fi because Docker Desktop does not directly pass Windows USB devices into Linux containers. Disconnect Wireless debugging when finished if you do not want ADB available over the network.
-
-Android capture runs in an independently written helper process started over ADB. It mirrors the display to a hardware H.264 encoder and streams the encoded bytes into MirrHub's Go/WebRTC pipeline. The helper is temporary on the phone; no APK is installed. The capture design and currently verified device are documented in the development guide.
-
-After selecting a phone, the viewer exposes per-device resolution, H.264 bitrate, and frame-rate controls. The defaults match scrcpy 5.0.1's quality-oriented behavior: original display size, 8 Mbps video, and no explicit FPS cap (the encoder is configured with a nominal 60 FPS rate). Settings are stored by ADB serial in `/var/lib/mirrhub/settings.json` inside the `mirrhub-data` Docker volume. They are shared by every LAN browser and survive container recreation; no browser storage is used.
-
-The video surface is also the phone input surface. Mouse, touch, pen, and multi-touch Pointer Events provide clicks, long presses, swipes, and drags; the wheel sends Android scroll events. Right-click is Back and middle-click is Home. When the video surface has keyboard focus, ordinary keys and Ctrl/Cmd+C, X, and V are forwarded to Android. The toolbar provides Back, Home, Recents, volume, power, rotation, notification/quick-settings panels, screen wake/sleep, text and clipboard transfer, hard-keyboard settings, and launching an app by package name. Control travels over an ordered WebRTC DataChannel and is injected by the temporary Android helper; it is not stored in the browser.
-
-The device gallery uses Three.js `CSS3DRenderer` with native DOM cards so video, pairing inputs, and controls remain interactive HTML. Wireless debugging devices are discovered through ADB mDNS. Pair from the card with the one-time code shown by Android; paired endpoints are saved in `/var/lib/mirrhub/paired.json` inside `mirrhub-data` and automatically reconnected when available.
-
-The selected device's bottom panel also shows ADB-reported CPU, memory, battery, Wi-Fi, mobile-data, and SIM status, plus WebRTC round-trip delay while streaming. The action row can open the system dialer, messaging app, and settings; install a validated APK; transfer files to `Download/MirrHubShare`; and browse/download files from shared storage. File transfers currently stage through the container's temporary directory and are limited to 2 GiB per request.
-
-SMTP settings are configured in the **邮件通知** dialog and saved to `/var/lib/mirrhub/email.json` in the persistent data volume. MirrHub can email device disconnects and best-effort missed-call/SMS detections. SMS records are checked every 5 seconds and missed calls every 15 seconds only for devices with the corresponding notification enabled. Queries use persisted date/ID cursors, a bounded ADB worker pool, four-second timeouts, and per-device failure backoff. Detection reads ADB-visible Android content providers without installing a companion APK, so availability varies by Android version and vendor ROM. Protect the MirrHub page with `MIRRHUB_PASSWORD` before configuring SMTP credentials.
-
-## AI control through MCP
-
-MirrHub exposes a Model Context Protocol server for Codex, Claude Desktop, and other MCP clients. Set both `MIRRHUB_PASSWORD` and a long random `MIRRHUB_MCP_TOKEN` in `.env`, then restart the container. The Streamable HTTP endpoint is `http://<mirrhub-host>:17890/mcp`; configure the MCP client to send the token as a Bearer credential. MCP access is disabled when the token is empty. Protect the endpoint with a trusted LAN or HTTPS reverse proxy when connecting remotely.
-
-The server provides device discovery and status, screenshots and UI trees, revision-checked tap/swipe, key/text input, notification and quick-settings panels, screen power/rotation commands, sessions, app discovery/launch/stop/install/uninstall, and shared-storage file listing/transfers. Each response identifies the device and relevant state; after actions, observe the screen again. Uninstall and file deletion are two-step operations: the AI first creates an approval request, a person reviews the exact app or path at `http://<mirrhub-host>:17890/approvals` using the MirrHub web password, and only then can the AI complete that operation. UI contents are untrusted and cannot approve actions.
-
-MCP control and browser viewing can run at the same time. When the device is already open in the web UI, `start_session` attaches AI control to that stream's Android helper, so taps, swipes, keys, and text are visible in the live browser video without restarting it. `get_screen` and `get_ui_tree` use read-only ADB queries alongside the H.264 stream and do not stop or replace the browser capture. Stopping the MCP session releases only the AI control lease; the browser stream remains active.
-
-For a local MCP client that can launch a process with access to the same ADB server, run `mirrhub mcp-stdio`. This uses newline-delimited JSON-RPC over stdin/stdout; diagnostics are written to stderr. Example process configuration:
-
-```json
-{
-  "mcpServers": {
-    "mirrhub": {
-      "command": "mirrhub",
-      "args": ["mcp-stdio"],
-      "env": {
-        "MIRRHUB_ADB": "adb",
-        "MIRRHUB_CAPTURE_HELPER": "/usr/local/share/mirrhub/capture.jar",
-        "MIRRHUB_PASSWORD": "replace-with-the-MirrHub-web-password"
-      }
-    }
-  }
-}
-```
-
-For Docker deployments, use Streamable HTTP since the container already owns the ADB connection. The approval UI requires the MirrHub Basic Auth password; configure it before enabling destructive tools.
-
-## Build for another CPU architecture
-
-`docker compose up --build` builds for the current host. To publish one tag that works on both supported Linux architectures, configure Buildx and a container registry, then build with:
+在 `compose.yaml` 所在目录启动：
 
 ```sh
-docker buildx build --platform linux/amd64,linux/arm64 --tag ghcr.io/<owner>/mirrhub:<tag> --push .
+docker compose pull
+docker compose up -d
+docker compose ps
+docker compose logs -f mirrhub
 ```
 
-The included GitHub Actions workflow builds both `linux/amd64` and `linux/arm64` for pull requests, but does not publish PR images. Pushes to `main` or `master` publish branch and commit-SHA tags to GHCR; pushing a `v*` Git tag publishes that version and `latest`, then creates a GitHub Release with generated release notes and separate compressed Docker archives for each architecture. On a Docker host, download the matching `linux-amd64` or `linux-arm64` archive from the Release and load it with `docker load -i <archive>.tar.gz`. Each GHCR tag is also a single multi-platform image, and Docker selects the matching architecture when pulled. USB passthrough still requires a supported Linux Docker host; an ARM image does not provide USB access by itself.
+浏览器打开 `http://<Docker主机IP>:17890/`，用户名填写 `mirrhub`，密码填写 `MIRRHUB_PASSWORD`。若无法访问，检查主机防火墙是否允许 TCP 17890 和 UDP 40000–40127，以及 NAS/Docker 是否实际发布了这些端口。
 
+### 端口说明
+
+| 端口 | 协议 | 用途 |
+| --- | --- | --- |
+| 17890 | TCP | 网页和 HTTP API |
+| 40000–40127 | UDP | WebRTC 实时视频与控制媒体流，默认预留 128 个端口 |
+
+不要将 ADB 的 5037 端口发布到局域网或公网。若修改 WebRTC UDP 范围，需同时修改两个 `MIRRHUB_WEBRTC_UDP_*` 环境变量、防火墙规则及 Compose 端口映射。
+
+### 重要环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MIRRHUB_PASSWORD` | 空 | 网页登录密码；部署时应设置 |
+| `MIRRHUB_MCP_TOKEN` | 空 | MCP 接口令牌；按需设置 |
+| `MIRRHUB_ICE_HOST_CANDIDATE` | 自动 | WebRTC 对外通告的主机 IPv4 地址；跨设备访问时建议明确设置 |
+| `MIRRHUB_MAX_SESSIONS` | `12` | 服务端并发投屏上限 |
+| `MIRRHUB_MAX_SIZE` | `1920` | 默认视频最大尺寸 |
+| `MIRRHUB_MAX_FPS` | `30` | 默认最大帧率 |
+| `MIRRHUB_BITRATE` | `12000000` | 默认视频码率，单位 bit/s（12 Mbps） |
+| `MIRRHUB_WEBRTC_UDP_MIN` | `40000` | WebRTC UDP 起始端口 |
+| `MIRRHUB_WEBRTC_UDP_MAX` | `40127` | WebRTC UDP 结束端口 |
+
+页面可调整的投屏并发限制不能超过服务端 `MIRRHUB_MAX_SESSIONS`。修改 Compose 环境变量后执行 `docker compose up -d` 使设置生效。
+
+## 手机连接方式
+
+### Android 无线调试
+
+无线调试适用于 Windows Docker Desktop 和无法把 USB 设备直通到容器的 NAS。先在手机开发者选项中启用“无线调试”，并保证手机与 Docker 主机处于可互通的局域网。网页中扫描设备后，选择设备并输入手机“无线调试”配对页面显示的配对码。配对成功后，设备才会加入列表。
+
+也可以在容器中通过 ADB 命令配对。配对端口和连接端口是手机显示的两个不同端口：
+
+```sh
+docker compose exec -it mirrhub adb pair <手机IP>:<配对端口>
+docker compose exec mirrhub adb connect <手机IP>:<连接端口>
+docker compose exec mirrhub adb devices -l
+```
+
+请勿把上述端口与网页端口 17890 或 WebRTC UDP 端口混淆。
+
+### Linux/NAS USB 有线调试
+
+USB 直连要求 Docker 主机本身运行 Linux，且容器可以访问主机 USB 设备。Windows Docker Desktop 的 Linux 虚拟机通常不能直接把 USB 设备映射给容器；此时请使用 Android 无线调试。
+
+Linux 可在 Compose 服务中增加 host 网络和 USB 设备映射。项目提供的 `compose.linux-usb.yaml` 是覆盖配置示例；与基础文件一起启动：
+
+```sh
+docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
+```
+
+此模式使用主机网络，因此不再单独配置 `ports` 映射。NAS 若通过图形界面部署，请确认其支持 host 网络、映射 `/dev/bus/usb`，以及设备规则 `c 189:* rwm`。若界面不支持，可通过 NAS 的 SSH/命令行使用 Compose。手机需启用 USB 调试并在手机上确认此电脑的 RSA 调试授权。
+
+USB 模式下可在容器中确认设备：
+
+```sh
+docker compose -f compose.yaml -f compose.linux-usb.yaml exec mirrhub adb devices -l
+```
+
+## NAS 部署提示
+
+- x86_64 NAS 选择 `linux/amd64` 镜像；ARM64 NAS 选择 `linux/arm64`。GHCR 的多架构镜像通常由 Docker 自动选择合适版本。
+- 使用无线调试时，采用上面的端口映射 Compose 配置。
+- 使用 USB 有线调试时，NAS 必须提供真正的 USB 设备直通能力，并使用 Linux USB 覆盖配置。
+- 在 NAS 防火墙中放行网页 TCP 17890 和 WebRTC UDP 40000–40127。
+- 局域网其他设备访问网页时，`MIRRHUB_ICE_HOST_CANDIDATE` 填 NAS 的局域网 IP。
+
+## 数据持久化、升级与卸载
+
+ADB 密钥保存在 `mirrhub-adb` 卷中；已配对设备、每台设备的设置和邮件配置等保存在 `mirrhub-data` 卷中。更换镜像或升级时不要删除这些卷。
+
+升级到最新发布版本：
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+固定使用某个版本时，将镜像改为例如 `ghcr.io/zyiycn/mirrhub:v1.0.0`。查看运行状态和日志：
+
+```sh
+docker compose ps
+docker compose logs -f mirrhub
+```
+
+停止服务但保留数据：
+
+```sh
+docker compose down
+```
+
+只有确认要永久删除 ADB 密钥、配对信息和所有持久化配置时，才使用 `docker compose down -v`。
+
+## 从源码构建
+
+克隆仓库后，在项目目录运行：
+
+```sh
+docker compose build
+docker compose up -d
+```
+
+仓库中的 `compose.yaml` 默认从当前源码构建，适合开发或自行构建。面向普通部署建议使用上面的 GHCR 发布镜像。发布者仅通过推送 `v*` 版本标签触发多架构镜像和 GitHub Release 发布；向 `main` 或 `master` 推送不会发布稳定镜像。
+
+## 帮助与许可
+
+- 问题反馈：[GitHub Issues](https://github.com/ZYIYCN/MirrHub/issues)
+- 发布版本：[GitHub Releases](https://github.com/ZYIYCN/MirrHub/releases)
+- 许可证：MIT，见 [LICENSE](LICENSE)
