@@ -401,6 +401,20 @@ func (c *Client) StartSystemIntent(ctx context.Context, serial, intent string) e
 }
 
 func (c *Client) startDefaultSMSApp(ctx context.Context, serial string) error {
+	packageName, err := c.defaultSMSPackage(ctx, serial)
+	if err != nil {
+		return err
+	}
+	_, err = c.shell(ctx, serial,
+		"am", "start", "-S",
+		"-a", "android.intent.action.MAIN",
+		"-c", "android.intent.category.LAUNCHER",
+		"-p", packageName,
+	)
+	return err
+}
+
+func (c *Client) defaultSMSPackage(ctx context.Context, serial string) (string, error) {
 	queries := [][]string{
 		{"cmd", "role", "get-role-holders", "android.app.role.SMS"},
 		{"settings", "get", "secure", "sms_default_application"},
@@ -422,16 +436,9 @@ func (c *Client) startDefaultSMSApp(ctx context.Context, serial string) error {
 		}
 	}
 	if packageName == "" {
-		return fmt.Errorf("could not determine default SMS application")
+		return "", fmt.Errorf("could not determine default SMS application")
 	}
-
-	_, err := c.shell(ctx, serial,
-		"am", "start", "-S",
-		"-a", "android.intent.action.MAIN",
-		"-c", "android.intent.category.LAUNCHER",
-		"-p", packageName,
-	)
-	return err
+	return packageName, nil
 }
 
 func (c *Client) shell(ctx context.Context, serial string, args ...string) ([]byte, error) {

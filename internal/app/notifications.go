@@ -289,7 +289,8 @@ func (s *Service) pollPhoneEvents(ctx context.Context, coordinator *phonePollCoo
 		}
 	}
 
-	var messages, calls []adb.PhoneEvent
+	var messages, notificationMessages, calls []adb.PhoneEvent
+	var providerMessageCount, notificationMessageCount int
 	if doSMS {
 		if !acquirePhoneSlot(ctx, coordinator.slots) {
 			smsErr, callErr = ctx.Err(), ctx.Err()
@@ -299,9 +300,26 @@ func (s *Service) pollPhoneEvents(ctx context.Context, coordinator *phonePollCoo
 		queryCtx, cancel := context.WithTimeout(ctx, smsQueryTimeout)
 		messages, smsErr = s.cfg.ADB.RecentSMSAfter(queryCtx, device.Serial, cursor.SMSDate, cursor.SMSID)
 		cancel()
+		providerErr := smsErr
+		providerMessageCount = len(messages)
 		<-coordinator.slots
+		if providerErr != nil || len(messages) == 0 {
+			if !acquirePhoneSlot(ctx, coordinator.slots) {
+				smsErr = ctx.Err()
+				return
+			}
+			queryCtx, cancel = context.WithTimeout(ctx, smsQueryTimeout)
+			notificationMessages, smsErr = s.cfg.ADB.RecentSMSNotificationsAfter(queryCtx, device.Serial, cursor.SMSDate, cursor.SMSID)
+			cancel()
+			<-coordinator.slots
+			notificationMessageCount = len(notificationMessages)
+			messages = append(messages, notificationMessages...)
+			if smsErr != nil && providerErr != nil {
+				smsErr = fmt.Errorf("SMS provider query failed: %v; notification fallback failed: %w", providerErr, smsErr)
+			}
+		}
 		if s.cfg.Logger != nil {
-			s.cfg.Logger.Printf("phone event poll device=%s type=sms rows=%d duration=%s", device.Serial, len(messages), time.Since(started).Round(time.Millisecond))
+			s.cfg.Logger.Printf("phone event poll device=%s type=sms rows=%d providerRows=%d notificationRows=%d duration=%s", device.Serial, len(messages), providerMessageCount, notificationMessageCount, time.Since(started).Round(time.Millisecond))
 		}
 	}
 	if doCall {
