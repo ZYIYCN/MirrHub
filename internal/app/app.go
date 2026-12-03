@@ -81,6 +81,7 @@ type session struct {
 
 	controlMu   sync.Mutex
 	controlData *webrtc.DataChannel
+	audioData   *webrtc.DataChannel
 }
 
 type sessionRequest struct {
@@ -561,7 +562,34 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not add video track"})
 		return
 	}
+	maxAudioPacketLifetime := uint16(120)
+	orderedAudio := false
+	audioData, err := peer.CreateDataChannel("audio", &webrtc.DataChannelInit{
+		Ordered:           &orderedAudio,
+		MaxPacketLifeTime: &maxAudioPacketLifetime,
+	})
+	if err != nil {
+		_ = peer.Close()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not initialize audio channel"})
+		return
+	}
 	var current *session
+	audioData.OnOpen(func() {
+		if current != nil {
+			current.mu.Lock()
+			current.audioData = audioData
+			current.mu.Unlock()
+		}
+	})
+	audioData.OnClose(func() {
+		if current != nil {
+			current.mu.Lock()
+			if current.audioData == audioData {
+				current.audioData = nil
+			}
+			current.mu.Unlock()
+		}
+	})
 	peer.OnDataChannel(func(channel *webrtc.DataChannel) {
 		if channel.Label() != "control" {
 			_ = channel.Close()

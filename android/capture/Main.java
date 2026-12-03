@@ -26,6 +26,8 @@ public final class Main {
     private static final int INFO_OUTPUT_BUFFERS_CHANGED = -3;
     private static final int FLAG_KEY_FRAME = 1;
     private static final int FLAG_CODEC_CONFIG = 2;
+    private static final int FLAG_AUDIO = 1 << 30;
+    private static final int FLAG_AUDIO_ERROR = 1 << 29;
     private static final byte[] ANNEX_B_START_CODE = new byte[] {0, 0, 0, 1};
     private static Object shellContext;
 
@@ -64,8 +66,8 @@ public final class Main {
                 inspectPlatform();
                 return;
             }
-            if (args.length != 7) {
-                throw new IllegalArgumentException("expected source width, source height, layer stack, output width, output height, bitrate, max fps");
+            if (args.length != 8) {
+                throw new IllegalArgumentException("expected source width, source height, layer stack, output width, output height, bitrate, max fps, audio enabled");
             }
             int sourceWidth = positive(args[0], "source width");
             int sourceHeight = positive(args[1], "source height");
@@ -74,8 +76,9 @@ public final class Main {
             int outputHeight = positive(args[4], "output height");
             int bitrate = positive(args[5], "bitrate");
             int maxFps = nonNegative(args[6], "max fps");
+            boolean audioEnabled = Boolean.parseBoolean(args[7]);
             Class.forName("android.os.Looper").getMethod("prepare").invoke(null);
-            capture(sourceWidth, sourceHeight, layerStack, outputWidth, outputHeight, bitrate, maxFps);
+            capture(sourceWidth, sourceHeight, layerStack, outputWidth, outputHeight, bitrate, maxFps, audioEnabled);
         } catch (Throwable error) {
             System.err.println(TAG + ": capture failed: " + error);
             error.printStackTrace(System.err);
@@ -140,12 +143,15 @@ public final class Main {
     }
 
     private static void capture(int sourceWidth, int sourceHeight, int layerStack,
-            int outputWidth, int outputHeight, int bitrate, int maxFps) throws Exception {
+            int outputWidth, int outputHeight, int bitrate, int maxFps, boolean audioEnabled) throws Exception {
         Object codec = null;
         Object inputSurface = null;
         Object displayToken = null;
         Object virtualDisplay = null;
         DisplayWatcher displayWatcher = null;
+        Object audioRecorder = null;
+        Thread audioThread = null;
+        java.util.concurrent.atomic.AtomicBoolean audioRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
         boolean codecStarted = false;
         FileOutputStream videoOutput = new FileOutputStream(FileDescriptor.out);
         try {
@@ -216,8 +222,44 @@ public final class Main {
                     + " -> " + outputWidth + "x" + outputHeight + " @ " + bitrate
                     + " bps, maxFps=" + maxFps);
             System.err.flush();
+            if (audioEnabled) {
+                try {
+                    audioRecorder = startAudioCapture();
+                    final Object recorder = audioRecorder;
+                    audioThread = new Thread(() -> drainAudio(recorder, videoOutput, audioRunning), "MirrHubAudioCapture");
+                    audioThread.setDaemon(true);
+                    audioRunning.set(true);
+                    audioThread.start();
+                } catch (Throwable audioError) {
+                    System.err.println(TAG + ": audio capture unavailable: " + rootCause(audioError));
+                    System.err.flush();
+                    writeAudioError(videoOutput, audioError);
+                }
+            }
             drain(codecClass, codec, videoOutput);
         } finally {
+            audioRunning.set(false);
+            if (audioRecorder != null) {
+                try {
+                    audioRecorder.getClass().getMethod("stop").invoke(audioRecorder);
+                } catch (Throwable ignored) {
+                    // The recording thread may already have stopped.
+                }
+            }
+            if (audioThread != null) {
+                try {
+                    audioThread.join(1000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (audioRecorder != null) {
+                try {
+                    audioRecorder.getClass().getMethod("release").invoke(audioRecorder);
+                } catch (Throwable error) {
+                    System.err.println(TAG + ": audio recorder cleanup failed: " + error);
+                }
+            }
             if (displayWatcher != null) {
                 displayWatcher.close();
             }
@@ -258,6 +300,110 @@ public final class Main {
                 }
             }
             videoOutput.flush();
+        }
+    }
+
+    private static Object startAudioCapture() throws Exception {
+        Class<?> audioRecordClass = Class.forName("android.media.AudioRecord");
+        Method getMinBufferSize = audioRecordClass.getMethod("getMinBufferSize", int.class, int.class, int.class);
+        int sampleRate = 48000;
+        int stereoInput = 12; // AudioFormat.CHANNEL_IN_STEREO
+        int pcm16 = 2; // AudioFormat.ENCODING_PCM_16BIT
+        int minBuffer = (Integer) getMinBufferSize.invoke(null, sampleRate, stereoInput, pcm16);
+        if (minBuffer <= 0) {
+            throw new IllegalStateException("Android REMOTE_SUBMIX does not support 48 kHz stereo PCM");
+        }
+        int bufferSize = Math.max(minBuffer, sampleRate * 2 / 5);
+        Object recorder = audioRecordClass.getConstructor(int.class, int.class, int.class, int.class, int.class)
+                .newInstance(8, sampleRate, stereoInput, pcm16, bufferSize); // REMOTE_SUBMIX
+        int initialized = audioRecordClass.getField("STATE_INITIALIZED").getInt(null);
+        if ((Integer) audioRecordClass.getMethod("getState").invoke(recorder) != initialized) {
+            audioRecordClass.getMethod("release").invoke(recorder);
+            throw new IllegalStateException("Android REMOTE_SUBMIX AudioRecord did not initialize; shell audio-capture permission may be unavailable");
+        }
+        try {
+            audioRecordClass.getMethod("startRecording").invoke(recorder);
+            int recording = audioRecordClass.getField("RECORDSTATE_RECORDING").getInt(null);
+            if ((Integer) audioRecordClass.getMethod("getRecordingState").invoke(recorder) != recording) {
+                throw new IllegalStateException("Android REMOTE_SUBMIX audio recording did not start");
+            }
+        } catch (Throwable error) {
+            try {
+                audioRecordClass.getMethod("release").invoke(recorder);
+            } catch (Throwable ignored) {
+                // Preserve the original startup error.
+            }
+            throw error;
+        }
+        System.err.println(TAG + ": capturing device playback through Android REMOTE_SUBMIX at 48 kHz stereo");
+        System.err.flush();
+        return recorder;
+    }
+
+    private static void drainAudio(Object recorder, FileOutputStream output,
+            java.util.concurrent.atomic.AtomicBoolean running) {
+        final int sampleRate = 48000;
+        final int channelCount = 2;
+        final int samplesPerPacket = 960;
+        byte[] bytes = new byte[samplesPerPacket * channelCount * 2];
+        long samplesWritten = 0;
+        try {
+            Method read = recorder.getClass().getMethod("read", byte[].class, int.class, int.class);
+            while (running.get()) {
+                int count = (Integer) read.invoke(recorder, bytes, 0, bytes.length);
+                if (count <= 0) {
+                    if (!running.get()) {
+                        return;
+                    }
+                    throw new IllegalStateException("Android REMOTE_SUBMIX AudioRecord.read returned " + count);
+                }
+                count -= count % (channelCount * 2);
+                if (count == 0) {
+                    continue;
+                }
+                byte[] packet = new byte[count];
+                System.arraycopy(bytes, 0, packet, 0, count);
+                long ptsUs = samplesWritten * 1000000L / sampleRate;
+                samplesWritten += count / (channelCount * 2);
+                ByteBuffer header = ByteBuffer.allocate(16);
+                header.putInt(packet.length);
+                header.putLong(ptsUs);
+                header.putInt(FLAG_AUDIO);
+                synchronized (output) {
+                    output.write(header.array());
+                    output.write(packet);
+                    output.flush();
+                }
+            }
+        } catch (Throwable error) {
+            if (running.get()) {
+                System.err.println(TAG + ": audio capture failed: " + rootCause(error));
+                System.err.flush();
+                try {
+                    recorder.getClass().getMethod("stop").invoke(recorder);
+                } catch (Throwable ignored) {
+                    // Stopping may race with teardown.
+                }
+                writeAudioError(output, error);
+                running.set(false);
+            }
+        }
+    }
+
+    private static void writeAudioError(FileOutputStream output, Throwable error) {
+        try {
+            byte[] message = String.valueOf(rootCause(error)).getBytes("UTF-8");
+            ByteBuffer header = ByteBuffer.allocate(16);
+            header.putInt(message.length);
+            header.putLong(0L);
+            header.putInt(FLAG_AUDIO_ERROR);
+            synchronized (output) {
+                output.write(header.array());
+                output.write(message);
+                output.flush();
+            }
+        } catch (Throwable ignored) {
+            // The helper diagnostics still contain the original audio error.
         }
     }
 

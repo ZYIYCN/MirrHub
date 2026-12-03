@@ -249,7 +249,7 @@ func (c *Client) Disconnect(ctx context.Context, serial string) error {
 	return nil
 }
 
-func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, display DisplayInfo, maxSize, bitrate, maxFPS int) (*exec.Cmd, func(), error) {
+func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, display DisplayInfo, maxSize, bitrate, maxFPS int, audioEnabled bool) (*exec.Cmd, func(), error) {
 	if serial == "" || strings.ContainsAny(serial, "\x00\r\n") {
 		return nil, nil, fmt.Errorf("invalid ADB serial")
 	}
@@ -294,6 +294,7 @@ func (c *Client) StartCapture(ctx context.Context, serial, sessionID string, dis
 		"app_process", "/", "com.mirrhub.capture.Main",
 		fmt.Sprint(display.Width), fmt.Sprint(display.Height), fmt.Sprint(display.LayerStack),
 		fmt.Sprint(outputWidth), fmt.Sprint(outputHeight), fmt.Sprint(bitrate), fmt.Sprint(maxFPS),
+		strconv.FormatBool(audioEnabled),
 	}
 	cmd := exec.CommandContext(ctx, c.path, args...)
 	return cmd, cleanup, nil

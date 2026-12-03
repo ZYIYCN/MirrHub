@@ -47,7 +47,18 @@ const resolutionNode = document.querySelector('#stream-resolution');
 const maxSizeInput = document.querySelector('#setting-max-size');
 const bitrateInput = document.querySelector('#setting-bitrate');
 const maxFpsInput = document.querySelector('#setting-max-fps');
+maxFpsInput.closest('.settings-fields').insertAdjacentHTML('afterend', '<label class="audio-forward-toggle"><input id="setting-audio-enabled" type="checkbox"><span data-audio-label>传输音频流到浏览器</span></label><p class="audio-forward-note" data-audio-note>开启后，支持的 Android 播放声音会改由浏览器输出；关闭后声音继续从手机播放。浏览器可能要求点击页面后才开始播放声音。</p>');
+const deviceAudioInput = document.querySelector('#setting-audio-enabled');
+function updateAudioSettingLanguage() {
+  const english = getLanguage() === 'en';
+  document.querySelector('[data-audio-label]').textContent = english ? 'Stream audio to browser' : '传输音频流到浏览器';
+  document.querySelector('[data-audio-note]').textContent = english
+    ? 'When enabled, supported Android playback is output by the browser. When disabled, sound stays on the phone. Your browser may require a click before playing audio.'
+    : '开启后，支持的 Android 播放声音会改由浏览器输出；关闭后声音继续从手机播放。浏览器可能要求点击页面后才开始播放声音。';
+  document.querySelector('#save-settings-button').textContent = english ? 'Save settings' : '保存设置';
+}
 const saveSettingsButton = document.querySelector('#save-settings-button');
+updateAudioSettingLanguage();
 const settingsStatus = document.querySelector('#settings-status');
 const maxConcurrentInput = document.querySelector('#setting-max-concurrent');
 const saveConcurrencyButton = document.querySelector('#save-concurrency-button');
@@ -126,6 +137,7 @@ document.querySelector('#setting-language').addEventListener('change', async eve
   status.textContent = '正在保存…';
   try {
     await setLanguage(event.currentTarget.value);
+    updateAudioSettingLanguage();
     status.textContent = '已保存';
   } catch (error) {
     status.textContent = error.message;
@@ -232,10 +244,18 @@ function createSessionViewer(session) {
   const overlay = document.createElement('div');
   overlay.className = 'session-overlay';
   overlay.innerHTML = '<span class="loader"></span><span class="session-message">正在连接手机并启动实时画面…</span>';
-  stage.append(player, overlay);
+  const audioEnableButton = document.createElement('button');
+  audioEnableButton.type = 'button';
+  audioEnableButton.className = 'audio-enable-button';
+  audioEnableButton.textContent = getLanguage() === 'en' ? 'Enable browser audio' : '点击启用浏览器声音';
+  audioEnableButton.hidden = true;
+  audioEnableButton.addEventListener('click', () => activateAudioOutput(session));
+  player.addEventListener('click', () => activateAudioOutput(session));
+  stage.append(player, overlay, audioEnableButton);
   session.viewer = stage;
   session.video = player;
   session.overlay = overlay;
+  session.audioEnableButton = audioEnableButton;
   setupSessionInput(session);
 }
 
@@ -371,6 +391,24 @@ function setupControlChannel(session) {
     if (message.type === 'ready') {
       session.controlReady = true;
       if (active === session) setControlStatus('可操作', 'ready');
+    } else if (message.type === 'audio-mode') {
+      session.audioEnabled = message.message === 'enabled';
+      if (session.audioEnabled) activateAudioOutput(session);
+      else {
+        session.audioContext?.close().catch(() => {});
+        session.audioContext = null;
+        session.audioExpectedPTS = undefined;
+        session.audioNextTime = undefined;
+        setAudioEnableButton(session, false);
+      }
+    } else if (message.type === 'audio-error') {
+      session.audioEnabled = false;
+      session.audioContext?.close().catch(() => {});
+      session.audioContext = null;
+      setAudioEnableButton(session, false);
+      const detail = message.message || 'Android 不允许采集系统播放音频';
+      if (active === session) setControlStatus(`音频流不可用：${detail}`, 'error');
+      logError('Android 音频流采集失败', {serial: session.serial, message: detail});
     } else if (message.type === 'clipboard') {
       if (active === session) {
         const text = message.text || '';
@@ -383,6 +421,63 @@ function setupControlChannel(session) {
       showInputPermissionHelp(session, message.message);
     }
   };
+}
+
+function setAudioEnableButton(session, visible) {
+  if (!session.audioEnableButton) return;
+  session.audioEnableButton.hidden = !visible;
+}
+
+async function activateAudioOutput(session) {
+  if (!session.audioEnabled) return;
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) {
+    logError('浏览器不支持音频输出', {serial: session.serial});
+    return;
+  }
+  if (!session.audioContext) session.audioContext = new AudioContextClass({sampleRate: 48000});
+  if (session.audioContext.state !== 'running') {
+    try { await session.audioContext.resume(); } catch (_) {}
+  }
+  setAudioEnableButton(session, session.audioContext.state !== 'running');
+}
+
+function receiveAudioPacket(session, data) {
+  if (!session.audioEnabled || !(data instanceof ArrayBuffer) || data.byteLength <= 8) return;
+  const context = session.audioContext;
+  if (!context || context.state !== 'running') {
+    setAudioEnableButton(session, true);
+    return;
+  }
+  const view = new DataView(data);
+  const pts = view.getUint32(0) * 4294967296 + view.getUint32(4);
+  const pcm = new DataView(data, 8);
+  const sampleFrames = Math.floor(pcm.byteLength / 4);
+  if (!sampleFrames) return;
+  if (session.audioExpectedPTS !== undefined && pts + 1_000_000 < session.audioExpectedPTS) {
+    session.audioExpectedPTS = undefined;
+    session.audioNextTime = context.currentTime + 0.06;
+  }
+  if (session.audioExpectedPTS !== undefined && pts < session.audioExpectedPTS - 1_000) return;
+  if (session.audioNextTime && session.audioNextTime - context.currentTime > 0.28) {
+    session.audioNextTime = context.currentTime + 0.06;
+    session.audioExpectedPTS = pts;
+  }
+  const gapUs = session.audioExpectedPTS === undefined ? 0 : Math.max(0, pts - session.audioExpectedPTS);
+  const startAt = Math.max(context.currentTime + 0.02, session.audioNextTime || context.currentTime + 0.06) + gapUs / 1_000_000;
+  const buffer = context.createBuffer(2, sampleFrames, 48000);
+  const left = buffer.getChannelData(0);
+  const right = buffer.getChannelData(1);
+  for (let index = 0; index < sampleFrames; index++) {
+    left[index] = pcm.getInt16(index * 4, true) / 32768;
+    right[index] = pcm.getInt16(index * 4 + 2, true) / 32768;
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  source.start(startAt);
+  session.audioNextTime = startAt + buffer.duration;
+  session.audioExpectedPTS = pts + sampleFrames * 1_000_000 / 48000;
 }
 
 async function loadDeviceSettings(serial) {
@@ -400,6 +495,7 @@ async function loadDeviceSettings(serial) {
       maxSizeInput.value = String(settings.maxSize);
       bitrateInput.value = String(settings.bitrate / 1_000_000);
       maxFpsInput.value = String(settings.maxFps);
+      deviceAudioInput.checked = Boolean(settings.audioEnabled);
       setSettingsStatus('容器已同步');
     }
     return settings;
@@ -415,7 +511,8 @@ async function saveDeviceSettings() {
   const settings = {
     maxSize: Number(maxSizeInput.value),
     bitrate: Math.round(bitrateMbps * 1_000_000),
-    maxFps: Number(maxFpsInput.value)
+    maxFps: Number(maxFpsInput.value),
+    audioEnabled: deviceAudioInput.checked
   };
   if (!Number.isFinite(bitrateMbps) || bitrateMbps < 0.5 || bitrateMbps > 50) {
     setSettingsStatus('码率范围 0.5–50', true);
@@ -883,6 +980,7 @@ async function setDockDevice(device) {
   }
   setSettingsStatus(device.serial ? '正在读取设备参数' : '等待设备连接');
   saveSettingsButton.disabled = !device.serial;
+  deviceAudioInput.disabled = !device.serial;
   const selectedSession = sessions.get(device.serial);
   document.querySelector('#stop-button').classList.toggle('hidden', !selectedSession);
   streamBadge.className = 'stream-badge';
@@ -1474,6 +1572,7 @@ deviceSettingsButton.addEventListener('click', async () => {
   const device = knownDevices[centerIndex];
   document.querySelector('#delete-device-button').disabled = !identifier;
   saveSettingsButton.disabled = !serial;
+  deviceAudioInput.disabled = !serial;
   document.querySelector('#setting-device-ip').disabled = !identifier;
   document.querySelector('#setting-connect-port').disabled = !identifier;
   document.querySelector('#setting-pairing-port').disabled = !identifier;
@@ -1548,6 +1647,7 @@ document.querySelector('#confirm-delete-device-button').addEventListener('click'
       if (session.monitor) clearInterval(session.monitor);
       if (session.connectTimeout) clearTimeout(session.connectTimeout);
       session.pc.close();
+      session.audioContext?.close().catch(() => {});
       session.video.srcObject = null;
       session.viewer.remove();
     }
@@ -1778,6 +1878,7 @@ async function startViewer(serial, {select = true} = {}) {
   if (!device) return;
   const PeerConnection = requireWebRTC();
   if (!PeerConnection) return;
+  let deviceAudioEnabled = false;
   if (sessions.has(serial) || startingSessions.has(serial)) {
     const index = knownDevices.indexOf(device);
     if (select && index !== centerIndex) selectCenter(index, false);
@@ -1795,6 +1896,7 @@ async function startViewer(serial, {select = true} = {}) {
   try {
     const settings = await loadDeviceSettings(serial);
     logInfo('已读取容器中的设备画质设置', {serial, ...settings});
+    deviceAudioEnabled = Boolean(settings.audioEnabled);
   } catch (error) {
     logError('读取设备画质设置失败', {serial}, error);
     if (selectedSerial() === serial) setControlStatus(error.message, 'error');
@@ -1813,15 +1915,25 @@ async function startViewer(serial, {select = true} = {}) {
     return;
   }
   const control = pc.createDataChannel('control', {ordered: true});
-  const session = {serial, pc, control, controlReady: false, id: null, monitor: null, connectTimeout: null, videoReady: false};
+  const session = {serial, pc, control, controlReady: false, id: null, monitor: null, connectTimeout: null, videoReady: false, audioEnabled: deviceAudioEnabled};
   createSessionViewer(session);
   sessions.set(serial, session);
   startingSessions.delete(serial);
   renderDevices();
   if (active === session) setControlStatus('控制通道连接中');
   setupControlChannel(session);
+  if (session.audioEnabled) activateAudioOutput(session);
   logInfo('RTCPeerConnection 已创建', {serial, connectionState: pc.connectionState, iceConnectionState: pc.iceConnectionState});
   pc.addTransceiver('video', {direction: 'recvonly'});
+  pc.ondatachannel = event => {
+    const channel = event.channel;
+    if (channel.label !== 'audio') { channel.close(); return; }
+    session.audioChannel = channel;
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = () => activateAudioOutput(session);
+    channel.onmessage = message => receiveAudioPacket(session, message.data);
+    channel.onclose = () => setAudioEnableButton(session, false);
+  };
   pc.ontrack = event => {
     logInfo('收到远端视频轨道', {serial, kind: event.track.kind, trackId: event.track.id, streamCount: event.streams.length});
     session.video.srcObject = event.streams[0] || new MediaStream([event.track]);
@@ -1885,6 +1997,7 @@ async function startViewer(serial, {select = true} = {}) {
     showVideoError(session, error.message);
     if (session.id) fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {method: 'DELETE'}).catch(() => {});
     pc.close();
+    session.audioContext?.close().catch(() => {});
   }
 }
 
@@ -1947,6 +2060,7 @@ async function stopViewer(serial = active?.serial) {
   if (session.monitor) clearInterval(session.monitor);
   if (session.connectTimeout) clearTimeout(session.connectTimeout);
   session.pc.close();
+  session.audioContext?.close().catch(() => {});
   if (session.id) {
     try { await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {method: 'DELETE'}); } catch (_) {}
   }
@@ -2118,6 +2232,9 @@ fullscreenPreviewHost.addEventListener('click', event => {
   else if (action === 'connect') connectPairedDevice(state.device, event.target.closest('[data-action="connect"]'));
 });
 saveSettingsButton.addEventListener('click', saveDeviceSettings);
+deviceAudioInput.addEventListener('change', () => {
+  if (selectedSerial()) saveDeviceSettings();
+});
 saveConcurrencyButton.addEventListener('click', saveConcurrencyLimit);
 window.addEventListener('resize', () => {
   for (const session of sessions.values()) updateVideoLayout(session);

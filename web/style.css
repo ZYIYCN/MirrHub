@@ -325,6 +325,11 @@ input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
 .settings-section h3{margin:0 0 13px;color:#dfe9f8;font:600 12px Manrope,sans-serif}
 .settings-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
 .settings-fields-single{grid-template-columns:1fr}
+.audio-forward-toggle{display:flex;align-items:center;gap:9px;margin-top:13px;color:#eaf3ff;font-size:12px;cursor:pointer}
+.audio-forward-toggle input{width:18px;height:18px;accent-color:#55c6ff}
+.audio-forward-note{margin:7px 0 0;color:#9eacc0;font-size:11px;line-height:1.5}
+.audio-enable-button{position:absolute;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);border:1px solid rgba(255,255,255,.4);border-radius:999px;padding:11px 18px;color:#fff;background:rgba(10,18,30,.78);backdrop-filter:blur(10px);font-size:13px;cursor:pointer;pointer-events:auto}
+.audio-enable-button[hidden]{display:none}
 .settings-fields label{min-width:0;display:grid;gap:6px;color:#9eacc0;font:9px "DM Mono",monospace}
 .settings-fields select,.settings-fields input{width:100%;height:34px;min-width:0;padding:0 9px;border-radius:7px;color:#f0f5fc;background:rgba(5,11,20,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.11),inset 0 -8px 20px rgba(0,0,0,.13),0 6px 16px rgba(0,0,0,.12)}
 .setting-with-unit{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}

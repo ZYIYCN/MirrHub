@@ -16,9 +16,10 @@ const settingsVersion = 1
 const MaxConcurrentSessionsLimit = 64
 
 type DeviceSettings struct {
-	MaxSize int `json:"maxSize"`
-	Bitrate int `json:"bitrate"`
-	MaxFPS  int `json:"maxFps"`
+	MaxSize      int  `json:"maxSize"`
+	Bitrate      int  `json:"bitrate"`
+	MaxFPS       int  `json:"maxFps"`
+	AudioEnabled bool `json:"audioEnabled"`
 }
 
 // DeviceDisplaySettings stores the Android capture source geometry separately

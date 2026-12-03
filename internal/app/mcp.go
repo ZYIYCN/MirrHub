@@ -1115,7 +1115,7 @@ func (s *Service) startStandaloneAIHelper(current *aiSession) error {
 		helperCancel()
 		return err
 	}
-	cmd, cleanup, err := s.cfg.ADB.StartCapture(helperCtx, current.serial, current.id, display, quality.MaxSize, quality.Bitrate, quality.MaxFPS)
+	cmd, cleanup, err := s.cfg.ADB.StartCapture(helperCtx, current.serial, current.id, display, quality.MaxSize, quality.Bitrate, quality.MaxFPS, false)
 	if err != nil {
 		helperCancel()
 		return err

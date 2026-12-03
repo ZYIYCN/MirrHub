@@ -17,7 +17,7 @@ func TestSettingsStorePersistsPerDevice(t *testing.T) {
 		t.Fatalf("default settings = %#v, want %#v", got, defaults)
 	}
 
-	want := DeviceSettings{MaxSize: 1920, Bitrate: 12_000_000, MaxFPS: 60}
+	want := DeviceSettings{MaxSize: 1920, Bitrate: 12_000_000, MaxFPS: 60, AudioEnabled: true}
 	if err := store.Put("phone-a", want); err != nil {
 		t.Fatal(err)
 	}

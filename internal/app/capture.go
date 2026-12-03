@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,11 @@ import (
 	"github.com/mirrhub/mirrhub/internal/video"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
+	"github.com/pion/webrtc/v4"
 )
+
+const audioFrameFlag = uint32(1 << 30)
+const audioErrorFlag = uint32(1 << 29)
 
 // captureSource owns the single Android helper for a device. Browser sessions
 // keep independent WebRTC peers and tracks, but share this encoded frame source.
@@ -190,6 +195,22 @@ func (source *captureSource) sendControlResponse(flags uint32, data []byte) {
 	}
 }
 
+func (source *captureSource) broadcastAudioMode(enabled bool) {
+	mode := "disabled"
+	if enabled {
+		mode = "enabled"
+	}
+	for _, current := range source.viewersSnapshot() {
+		current.sendControlStatus("audio-mode", mode)
+	}
+}
+
+func (source *captureSource) broadcastAudioError(message string) {
+	for _, current := range source.viewersSnapshot() {
+		current.sendControlStatus("audio-error", message)
+	}
+}
+
 func (source *captureSource) cacheKeyframe(packets []*rtp.Packet) {
 	source.mu.Lock()
 	source.keyframe = append(source.keyframe[:0], packets...)
@@ -213,6 +234,20 @@ func (source *captureSource) broadcastRTP(packets []*rtp.Packet) {
 	for _, current := range source.viewersSnapshot() {
 		if current.ctx.Err() == nil {
 			current.writeRTP(packets)
+		}
+	}
+}
+
+func (source *captureSource) broadcastAudio(frame video.EncodedFrame) {
+	message := make([]byte, 8+len(frame.Data))
+	binary.BigEndian.PutUint64(message[:8], uint64(frame.PTS))
+	copy(message[8:], frame.Data)
+	for _, current := range source.viewersSnapshot() {
+		current.mu.RLock()
+		channel := current.audioData
+		current.mu.RUnlock()
+		if current.ctx.Err() == nil && channel != nil && channel.ReadyState() == webrtc.DataChannelStateOpen && channel.BufferedAmount() < 128*1024 {
+			_ = channel.Send(message)
 		}
 	}
 }
@@ -248,7 +283,7 @@ func (s *Service) streamSource(source *captureSource) {
 		if s.cfg.Logger != nil {
 			s.cfg.Logger.Printf("capture %s for device %s starting MirrHub Android capture helper (max-size=%d, bitrate=%d, max-fps=%d)", source.id, source.serial, quality.MaxSize, quality.Bitrate, quality.MaxFPS)
 		}
-		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(source.ctx, source.serial, source.id, source.displaySnapshot(), quality.MaxSize, quality.Bitrate, quality.MaxFPS)
+		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(source.ctx, source.serial, source.id, source.displaySnapshot(), quality.MaxSize, quality.Bitrate, quality.MaxFPS, quality.AudioEnabled)
 		if err != nil {
 			s.failCapture(source, err)
 			return
@@ -293,6 +328,7 @@ func (s *Service) streamSource(source *captureSource) {
 		var orientationRestart atomic.Bool
 		firstPacket := true
 		source.setControlWriter(stdin)
+		source.broadcastAudioMode(quality.AudioEnabled)
 		s.attachAISessionToCapture(source)
 		var previousPTS int64
 		streamErr := video.ReadEncodedFrames(stdout, func(frame video.EncodedFrame) error {
@@ -311,6 +347,18 @@ func (s *Service) streamSource(source *captureSource) {
 				}
 				s.recordAIControlResponse(source.serial, frame.CodecFlags, frame.Data)
 				source.sendControlResponse(frame.CodecFlags, frame.Data)
+				return nil
+			}
+			if frame.CodecFlags&audioFrameFlag != 0 {
+				source.broadcastAudio(frame)
+				return nil
+			}
+			if frame.CodecFlags&audioErrorFlag != 0 {
+				message := strings.TrimSpace(string(frame.Data))
+				source.broadcastAudioError(message)
+				if s.cfg.Logger != nil {
+					s.cfg.Logger.Printf("capture %s for device %s audio unavailable: %s", source.id, source.serial, message)
+				}
 				return nil
 			}
 			if !firstPacket {
@@ -337,6 +385,9 @@ func (s *Service) streamSource(source *captureSource) {
 		})
 		if streamErr != nil {
 			_ = stdin.Close()
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
 		}
 		waitErr := cmd.Wait()
 		source.processMu.Lock()
