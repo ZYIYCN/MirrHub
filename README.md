@@ -194,12 +194,20 @@ docker compose up -d
 
 仓库中的 `compose.yaml` 默认从当前源码构建，适合开发或自行构建。面向普通部署建议使用上面的 GHCR 发布镜像。发布者仅通过推送 `v*` 版本标签触发多架构镜像和 GitHub Release 发布；向 `main` 或 `master` 推送不会发布稳定镜像。
 
-每次推送符合 `v*` 格式的版本标签，发布工作流会构建 `linux/amd64` 和 `linux/arm64`，并同时发布以下镜像标签：
+每次推送符合 `v*` 格式的版本标签，发布工作流会构建 `linux/amd64` 和 `linux/arm64`，并发布 GHCR 镜像。Docker Hub 是可选目标，默认不推送；只有配置了 Docker Hub 用户名、目标仓库和 Token 后才会启用。
 
-- `ghcr.io/zyiycn/mirrhub:<版本号>` 和 `ghcr.io/zyiycn/mirrhub:latest`
-- `docker.io/zyiycn/mirrhub:<版本号>` 和 `docker.io/zyiycn/mirrhub:latest`
+- GHCR：`ghcr.io/zyiycn/mirrhub:<版本号>` 和 `ghcr.io/zyiycn/mirrhub:latest`
+- 配置 Docker Hub 后：`<DOCKERHUB_IMAGE>:<版本号>` 和 `<DOCKERHUB_IMAGE>:latest`
 
-首次启用 Docker Hub 发布前，在 Docker Hub 创建一个具有 Read & Write 权限的 Personal Access Token；然后在 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret** 中添加 secret，名称填写 `DOCKERHUB_TOKEN`，值粘贴该 Token。不要将 Token 写进仓库文件。以后推送新版本标签即可触发双平台发布，例如：
+只有需要把镜像发布到你自己的 Docker Hub 仓库时，才需要配置以下项目。如果只使用 GHCR 和 GitHub Release，这些项目全部不需要设置，保持为空即可。
+
+要启用 Docker Hub 发布，在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中设置：
+
+- Repository variable `DOCKERHUB_USERNAME`：有权推送目标仓库的 Docker Hub 用户名，例如 `zyiycn`。
+- Repository variable `DOCKERHUB_IMAGE`：目标镜像名，格式为 `命名空间/仓库名`，例如 `zyiycn/mirrhub`。
+- Repository secret `DOCKERHUB_TOKEN`：Docker Hub 中创建的 **Read & Write** Personal Access Token。
+
+三项都留空或缺少任意一项时，工作流会跳过 Docker Hub 登录和推送，GHCR 与 GitHub Release 流程照常运行。Fork 仓库不会继承原仓库的这些变量和 secret，因此不会向你的 Docker Hub 仓库推送。不要将 Token 写进仓库文件。设置完成后，推送新版本标签即可触发发布，例如：
 
 ```sh
 git tag v1.0.1

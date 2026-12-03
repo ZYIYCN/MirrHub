@@ -194,12 +194,20 @@ docker compose up -d
 
 The repository's `compose.yaml` builds from the checked-out source and is intended for development or custom builds. For a regular deployment, use the published GHCR image above. Publishers create multi-architecture images and GitHub Releases only by pushing a `v*` version tag; pushes to `main` or `master` do not publish stable images.
 
-When a version tag matching `v*` is pushed, the release workflow builds `linux/amd64` and `linux/arm64` and publishes these image tags to both registries:
+When a version tag matching `v*` is pushed, the release workflow builds `linux/amd64` and `linux/arm64` and publishes the GHCR image. Docker Hub is optional and disabled by default; it is enabled only when the Docker Hub username, target repository, and token are configured.
 
-- `ghcr.io/zyiycn/mirrhub:<version>` and `ghcr.io/zyiycn/mirrhub:latest`
-- `docker.io/zyiycn/mirrhub:<version>` and `docker.io/zyiycn/mirrhub:latest`
+- GHCR: `ghcr.io/zyiycn/mirrhub:<version>` and `ghcr.io/zyiycn/mirrhub:latest`
+- With Docker Hub configured: `<DOCKERHUB_IMAGE>:<version>` and `<DOCKERHUB_IMAGE>:latest`
 
-Before enabling Docker Hub publishing, create a Docker Hub Personal Access Token with Read & Write permission. In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**, name it `DOCKERHUB_TOKEN`, and paste the token as its value. Never put the token in repository files. Push a new version tag to publish both registries, for example:
+Configure the following only if you want to publish images to your own Docker Hub repository. If you only use GHCR and GitHub Releases, you do not need to set any of them; leave them empty.
+
+To enable Docker Hub publishing, configure these under **Settings → Secrets and variables → Actions** in the GitHub repository:
+
+- Repository variable `DOCKERHUB_USERNAME`: a Docker Hub username with push access, for example `zyiycn`.
+- Repository variable `DOCKERHUB_IMAGE`: target image in `namespace/repository` format, for example `zyiycn/mirrhub`.
+- Repository secret `DOCKERHUB_TOKEN`: a Docker Hub Personal Access Token with **Read & Write** permission.
+
+If any of the three settings is empty or missing, the workflow skips Docker Hub login and publishing while GHCR and GitHub Release continue normally. Forks do not inherit these variables or secrets, so they cannot push to your Docker Hub repository by default. Never put the token in repository files. After configuration, push a new version tag to publish, for example:
 
 ```sh
 git tag v1.0.1
