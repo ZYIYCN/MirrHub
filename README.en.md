@@ -194,6 +194,20 @@ docker compose up -d
 
 The repository's `compose.yaml` builds from the checked-out source and is intended for development or custom builds. For a regular deployment, use the published GHCR image above. Publishers create multi-architecture images and GitHub Releases only by pushing a `v*` version tag; pushes to `main` or `master` do not publish stable images.
 
+When a version tag matching `v*` is pushed, the release workflow builds `linux/amd64` and `linux/arm64` and publishes these image tags to both registries:
+
+- `ghcr.io/zyiycn/mirrhub:<version>` and `ghcr.io/zyiycn/mirrhub:latest`
+- `docker.io/zyiycn/mirrhub:<version>` and `docker.io/zyiycn/mirrhub:latest`
+
+Before enabling Docker Hub publishing, create a Docker Hub Personal Access Token with Read & Write permission. In the GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**, name it `DOCKERHUB_TOKEN`, and paste the token as its value. Never put the token in repository files. Push a new version tag to publish both registries, for example:
+
+```sh
+git tag v1.0.1
+git push github v1.0.1
+```
+
+Version tags cannot be reused; increment the version if that tag already exists. The **Manual multi-architecture build** workflow only validates the build and does not publish images.
+
 To validate the image build without publishing a release, open **Actions → Manual multi-architecture build → Run workflow** in the GitHub repository. This separate manual CI workflow builds both `linux/amd64` and `linux/arm64`, but does not push to GHCR, update `latest`, or create a GitHub Release. Production publishing remains restricted to `v*` version tags.
 
 ## Support and license

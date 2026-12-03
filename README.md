@@ -194,6 +194,20 @@ docker compose up -d
 
 仓库中的 `compose.yaml` 默认从当前源码构建，适合开发或自行构建。面向普通部署建议使用上面的 GHCR 发布镜像。发布者仅通过推送 `v*` 版本标签触发多架构镜像和 GitHub Release 发布；向 `main` 或 `master` 推送不会发布稳定镜像。
 
+每次推送符合 `v*` 格式的版本标签，发布工作流会构建 `linux/amd64` 和 `linux/arm64`，并同时发布以下镜像标签：
+
+- `ghcr.io/zyiycn/mirrhub:<版本号>` 和 `ghcr.io/zyiycn/mirrhub:latest`
+- `docker.io/zyiycn/mirrhub:<版本号>` 和 `docker.io/zyiycn/mirrhub:latest`
+
+首次启用 Docker Hub 发布前，在 Docker Hub 创建一个具有 Read & Write 权限的 Personal Access Token；然后在 GitHub 仓库 **Settings → Secrets and variables → Actions → New repository secret** 中添加 secret，名称填写 `DOCKERHUB_TOKEN`，值粘贴该 Token。不要将 Token 写进仓库文件。以后推送新版本标签即可触发双平台发布，例如：
+
+```sh
+git tag v1.0.1
+git push github v1.0.1
+```
+
+版本标签不可复用；若该标签已存在，请递增版本号。GitHub Actions 中的 **Manual multi-architecture build** 仅验证构建，不发布镜像。
+
 需要在不发布版本的情况下验证镜像构建时，可进入 GitHub 仓库的 **Actions → Manual multi-architecture build → Run workflow** 手动运行独立 CI。手动 CI 会构建 `linux/amd64` 和 `linux/arm64`，但不会推送 GHCR、更新 `latest` 或创建 GitHub Release。正式发布仍只能由 `v*` 版本标签触发。
 
 ## 帮助与许可
