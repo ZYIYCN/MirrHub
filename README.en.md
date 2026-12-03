@@ -12,6 +12,25 @@ MirrHub is a self-hosted Android device management and live screen streaming ser
 - Device pairing, settings, and notification configuration are stored persistently.
 - Supports Linux amd64 and arm64. Windows Docker Desktop generally connects to phones through Android Wireless debugging.
 
+## How to use MirrHub
+
+### Interface preview
+
+The screenshot below shows the multi-device page. The centered card is the current main device; other devices appear on either side. The bottom panel shows the selected device's status and controls.
+
+![MirrHub multi-device live streaming interface](assets/screenshots/mirrhub-dashboard.png)
+
+### Getting started
+
+1. After starting the service, open `http://<docker-host-ip>:17890/` in a browser. Sign in with `MIRRHUB_USERNAME` and `MIRRHUB_PASSWORD`. The username defaults to `mirrhub`.
+2. Add a phone. For Wireless debugging, click **Scan LAN**, select the phone from the results, and enter the pairing code shown on Android's Wireless debugging pairing screen. You can also click **Add device** and enter its IP address, connect port, and pairing port manually. A phone is added to the list after pairing succeeds. For wired USB on Linux, see the connection section below.
+3. Click the play button on a device card to start its live stream. Clicking another card moves it to the main position; the status, settings, and controls at the bottom always follow the current main device. You can stream multiple devices at once, subject to both the server and page concurrency limits.
+4. Click **Fullscreen** to expand the main device's video. Click **Stop streaming** to end that device's current session. The device remains connected and can be streamed again.
+5. Use the bottom control area to operate the main device. You can interact with the video by touch or drag, or use the Back, Home, Recents, volume, power, rotation, screen wake, notification shade, APK installation, file transfer, and file manager controls. All controls target the current main device.
+6. Click **Settings** to change the main device's streaming quality and device configuration, or to switch the interface between Chinese and English. Quality, recipient email, and notification types are saved per device; SMTP server settings are global. Each device keeps its own configuration when you switch between cards.
+
+Drag the device carousel horizontally or use the mouse wheel to switch devices. After a page refresh, the middle device becomes the main device. Pairings and configuration are persisted by the server and remain available when you reopen the page.
+
 ## Quick deployment with Docker Compose
 
 Use this on Linux servers, NAS devices, Windows Docker Desktop, or whenever phones connect wirelessly. Save the following as `compose.yaml`:

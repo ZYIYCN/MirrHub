@@ -6,6 +6,8 @@ const english = {
   '选择设备': 'Select a device', '未投屏': 'Not streaming', '实时投屏': 'Live stream', '投屏异常': 'Stream error',
   '关闭投屏': 'Stop streaming', '全屏显示主设备卡片': 'Show the main device card full screen', '全屏': 'Full screen',
   '设置': 'Settings', '添加设备': 'Add device', '扫描局域网': 'Scan local network', '手机状态': 'Phone status',
+  '更多': 'More', '更多操作': 'More actions', '扫描设备': 'Scan devices', '添加局域网': 'Add LAN device',
+  '请选择操作': 'Choose an action', 'DEVICE ACTIONS': 'DEVICE ACTIONS',
   '内存 ': 'Memory ', '电量 ': 'Battery ', '蜂窝数据 ': 'Mobile data ', '画面链路 ': 'Video link ',
   '手机操作': 'Phone controls', '返回': 'Back', '主页': 'Home', '最近任务': 'Recent apps', '增大音量': 'Volume up',
   '减小音量': 'Volume down', '电源键': 'Power', '旋转屏幕': 'Rotate screen', '亮屏': 'Wake screen',

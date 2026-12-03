@@ -24,6 +24,9 @@ const deviceSettingsDialog = document.querySelector('#device-settings-dialog');
 const fullscreenButton = document.querySelector('#fullscreen-button');
 const fullscreenDialog = document.querySelector('#device-fullscreen-dialog');
 const fullscreenPreviewHost = document.querySelector('#fullscreen-preview-host');
+const mobileMoreButton = document.querySelector('#mobile-more-button');
+const mobileMoreDialog = document.querySelector('#mobile-more-dialog');
+const mobileSystemCommand = document.querySelector('#mobile-system-command');
 let fullscreenCardState = null;
 const addDeviceDialog = document.querySelector('#add-device-dialog');
 const addDeviceForm = document.querySelector('#add-device-form');
@@ -632,11 +635,15 @@ function layoutCarousel() {
   if (!carouselObjects.length) { carouselRenderer.render(carouselScene, carouselCamera); return; }
   const width = galleryViewport.clientWidth;
   const height = galleryViewport.clientHeight;
-  const cardHeight = Math.round(height * 0.7);
   const galleryBounds = galleryViewport.getBoundingClientRect();
   const dockTop = deviceDock.classList.contains('hidden')
     ? height
     : Math.max(0, Math.min(height, deviceDock.getBoundingClientRect().top - galleryBounds.top));
+  const availableHeight = Math.max(180, dockTop);
+  const compactLayout = width <= 640;
+  const tabletLayout = width <= 1050;
+  const preferredHeight = height * (compactLayout ? 0.58 : tabletLayout ? 0.66 : 0.7);
+  const cardHeight = Math.round(Math.max(180, Math.min(preferredHeight, availableHeight * (compactLayout ? 0.84 : 0.9))));
   const verticalOffset = (height - dockTop) / 2;
   carouselRenderer.setSize(width, height);
   carouselCamera.aspect = width / Math.max(1, height);
@@ -1501,6 +1508,27 @@ document.querySelector('#transfer-open').addEventListener('click', () => {
   selectedTransferFiles = []; renderSelection('transfer-selection', selectedTransferFiles);
   document.querySelector('#transfer-error').textContent = '';
   openFeatureDialog(transferDialog);
+});
+mobileMoreButton.addEventListener('click', () => mobileMoreDialog.showModal());
+const mobileActionTargets = {
+  fullscreen: fullscreenButton,
+  settings: deviceSettingsButton,
+  scan: scanButton,
+  add: addDeviceButton,
+  files: document.querySelector('#files-open'),
+  transfer: document.querySelector('#transfer-open')
+};
+document.querySelectorAll('[data-mobile-action]').forEach(button => button.addEventListener('click', () => {
+  mobileMoreDialog.close();
+  mobileActionTargets[button.dataset.mobileAction]?.click();
+}));
+mobileSystemCommand.addEventListener('change', () => {
+  const command = mobileSystemCommand.value;
+  mobileSystemCommand.value = '';
+  if (!command) return;
+  mobileMoreDialog.close();
+  systemCommand.value = command;
+  systemCommand.dispatchEvent(new Event('change', {bubbles: true}));
 });
 document.querySelector('#install-open').addEventListener('click', () => {
   if (!installInProgress) {
