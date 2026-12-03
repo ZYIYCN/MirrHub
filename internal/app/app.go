@@ -240,7 +240,7 @@ func (s *Service) index(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name != "app.js" && name != "i18n.js" && name != "particle-field.js" && name != "style.css" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" && name != "liquidGL.js" {
+	if name != "app.js" && name != "i18n.js" && name != "style.css" && name != "mirrhub_logo.png" && name != "github_logo.png" && name != "three.module.js" && name != "three.core.js" && name != "CSS3DRenderer.js" && name != "liquidGL.js" {
 		http.NotFound(w, r)
 		return
 	}

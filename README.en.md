@@ -1,8 +1,21 @@
-# MirrHub
+<div align="center">
+  <img src="assets/mirrhub_logo.png" alt="MirrHub Logo" width="200">
+  <h1>MirrHub</h1>
+  <p>Self-hosted Android multi-device management and live screen streaming</p>
+  <p><a href="README.md">简体中文</a> | English</p>
+  <p>
+    <a href="https://github.com/ZYIYCN/MirrHub/releases"><img src="https://img.shields.io/github/v/release/ZYIYCN/MirrHub?display_name=tag&sort=semver&label=Version" alt="Latest release"></a>
+    <a href="https://github.com/ZYIYCN/MirrHub/pkgs/container/mirrhub"><img src="https://img.shields.io/badge/Container-GHCR-2496ED" alt="GHCR container image"></a>
+    <img src="https://img.shields.io/badge/Platform-linux%2Famd64%20%7C%20linux%2Farm64-555555" alt="Supports linux/amd64 and linux/arm64">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F" alt="MIT License"></a>
+  </p>
+</div>
 
-[简体中文](README.md) | English
+<p align="center">
+  <img src="assets/screenshots/mirrhub-dashboard.png" alt="MirrHub multi-device live streaming interface" width="100%">
+</p>
 
-MirrHub is a self-hosted Android device management and live screen streaming service. The server runs continuously and maintains device connections. Open its web interface in a browser to manage and stream multiple phones at the same time.
+The MirrHub server runs continuously and maintains device connections, letting you manage and control multiple phones from a browser.
 
 ## Features
 
@@ -13,12 +26,6 @@ MirrHub is a self-hosted Android device management and live screen streaming ser
 - Supports Linux amd64 and arm64. Windows Docker Desktop generally connects to phones through Android Wireless debugging.
 
 ## How to use MirrHub
-
-### Interface preview
-
-The screenshot below shows the multi-device page. The centered card is the current main device; other devices appear on either side. The bottom panel shows the selected device's status and controls.
-
-![MirrHub multi-device live streaming interface](assets/screenshots/mirrhub-dashboard.png)
 
 ### Getting started
 
@@ -113,11 +120,18 @@ The concurrency limit selected in the web interface cannot exceed `MIRRHUB_MAX_S
 
 ## Connecting Android devices
 
-### Android Wireless debugging
+### Wireless connection
 
-Wireless debugging is suitable for Windows Docker Desktop and NAS devices that cannot pass USB devices through to containers. Enable “Wireless debugging” in Android Developer options, and make sure the phone and Docker host can reach each other on the LAN. In the web interface, scan for devices, select a device, and enter the pairing code shown on the phone's Wireless debugging pairing screen. A device appears in the list only after successful pairing.
+Wireless connection works with Windows Docker Desktop, Linux, and NAS hosts, and does not require passing a USB device into the container. The phone and Docker host must be on mutually reachable networks.
 
-You can also pair from inside the container. The pairing port and connection port are different ports shown by the phone:
+1. Enable **Wireless debugging** in Android Developer options.
+2. Open **Pair device with pairing code** and keep that screen visible.
+3. Click **Scan LAN** in MirrHub and select the phone from the scan results.
+4. Enter the pairing code shown by Android. The device is added to the list only after pairing succeeds, and the service reconnects it automatically afterward.
+
+If the scan cannot find the phone, click **Add device** and enter the IP address, pairing port, and connection port shown by Android. The pairing and connection ports are different; do not confuse them with web port 17890 or the WebRTC UDP range.
+
+You can also pair and connect directly inside the container:
 
 ```sh
 docker compose exec -it mirrhub adb pair <phone-ip>:<pairing-port>
@@ -125,35 +139,41 @@ docker compose exec mirrhub adb connect <phone-ip>:<connect-port>
 docker compose exec mirrhub adb devices -l
 ```
 
-Do not confuse these phone ports with web port 17890 or the WebRTC UDP range.
-
-### USB and wireless debugging together on Linux
-
-One MirrHub container on a Linux Docker host can manage USB-connected devices and Android Wireless debugging devices at the same time. Wireless debugging uses the LAN; USB debugging uses the host's `/dev/bus/usb`. They can coexist. Windows Docker Desktop generally cannot map USB devices directly into its Linux container, so use Wireless debugging on Windows.
-
-To enable both connection types on Linux/NAS, use the supplied `compose.linux-usb.yaml` overlay. It enables host networking so ADB can discover wireless devices on the LAN, and maps the host USB device nodes into the container. Start both files together:
+For reliable LAN discovery on Linux/NAS, you can use the host-network configuration in `compose.linux-usb.yaml`, even when no USB phone is connected:
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
 ```
 
-This mode uses the host network, so TCP 17890 and UDP 40000–40127 listen directly on the NAS; no Compose `ports` mapping is used. Allow those ports in the NAS firewall. For a NAS GUI deployment, verify that it supports host networking, mapping `/dev/bus/usb`, and the device rule `c 189:* rwm`. If the GUI does not expose these options, use Compose through the NAS SSH/command line.
+### Wired USB connection
 
-For a USB phone, enable USB debugging, connect it to the Linux host, and accept its RSA debugging authorization prompt. For a wireless phone, keep it on a reachable LAN, enable Wireless debugging, scan in the MirrHub web UI, select the phone, and enter the pairing code shown by Android. The pairing and connection ports are different. A wireless device appears in the list after pairing and is reconnected in the background afterward.
+Wired USB connection is available on Linux or NAS hosts that can map `/dev/bus/usb` into the container. Windows Docker Desktop generally cannot map a USB device directly into its Linux container, so use a wireless connection on Windows.
 
-Verify that USB devices are visible and authorized inside the container:
+1. Start MirrHub with the supplied USB overlay:
+
+   ```sh
+   docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
+   ```
+
+2. Enable **USB debugging** in Android Developer options.
+3. Connect the phone to the Linux/NAS host with a data cable.
+4. Accept the host's RSA debugging authorization prompt on the phone. The device appears in MirrHub automatically after authorization.
+
+Verify that the container can see the authorized phone:
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml exec mirrhub adb devices -l
 ```
 
-If the Linux host uses wireless devices only, the same host-network overlay is suitable even with no USB phone plugged in. If you prefer the base bridge network, ensure LAN multicast required for ADB wireless discovery can reach the container.
+The overlay maps `/dev/bus/usb`, adds the device rule `c 189:* rwm`, and uses host networking. TCP 17890 and UDP 40000–40127 listen directly on the host and must be allowed through the host or NAS firewall; no Compose `ports` mapping is needed. For a NAS GUI deployment, confirm that these settings are supported. Otherwise, use the Compose command above through SSH.
+
+One Linux/NAS container can manage wired USB and wireless phones at the same time; a second MirrHub container is not required. Pair wireless phones using the preceding section.
 
 ## NAS deployment notes
 
 - Use `linux/amd64` on x86_64 NAS hardware and `linux/arm64` on ARM64. Docker normally selects the correct variant from the multi-architecture GHCR image.
-- For USB and Wireless debugging together, use the `compose.linux-usb.yaml` overlay; one service discovers both types.
-- USB-only use also requires USB passthrough. Wireless-only use can use the host-network overlay without a USB phone connected.
+- Follow the **Wireless connection** section for pairing. Host networking is recommended on Linux/NAS for reliable LAN discovery.
+- USB requires mapping `/dev/bus/usb` and allowing the `c 189:* rwm` device rule. The same container can also manage wireless devices.
 - Allow TCP 17890 and UDP 40000–40127 in the NAS firewall.
 - When accessing the web interface from another LAN device, set `MIRRHUB_ICE_HOST_CANDIDATE` to the NAS LAN IP.
 
@@ -214,12 +234,20 @@ git tag v1.0.1
 git push github v1.0.1
 ```
 
-Version tags cannot be reused; increment the version if that tag already exists. The **Manual multi-architecture build** workflow only validates the build and does not publish images.
+Version tags cannot be reused; increment the version if that tag already exists.
 
-To validate the image build without publishing a release, open **Actions → Manual multi-architecture build → Run workflow** in the GitHub repository. This separate manual CI workflow builds both `linux/amd64` and `linux/arm64`, but does not push to GHCR, update `latest`, or create a GitHub Release. Production publishing remains restricted to `v*` version tags.
+To build images manually, open **Actions → Manual multi-architecture build → Run workflow** in the GitHub repository. When the run completes, open that workflow run and download `mirrhub-manual-images` from its **Artifacts** section. Extract it to get `mirrhub-linux-amd64.tar.gz` and `mirrhub-linux-arm64.tar.gz`. Load the matching archive on a Linux Docker host, for example:
+
+```sh
+docker load -i mirrhub-linux-amd64.tar.gz
+docker image ls mirrhub
+```
+
+Use `mirrhub-linux-arm64.tar.gz` on an ARM64 host. The image tags in the archives include the triggering commit SHA and architecture. Manual build artifacts are attached only to that Actions run and retained for 14 days; they are not pushed to GHCR, do not update `latest`, and are not added to a GitHub Release. Production publishing remains restricted to `v*` version tags.
 
 ## Support and license
 
 - Issues: [GitHub Issues](https://github.com/ZYIYCN/MirrHub/issues)
 - Releases: [GitHub Releases](https://github.com/ZYIYCN/MirrHub/releases)
 - License: MIT; see [LICENSE](LICENSE)
+- Third-party notices: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The interface glass effect uses NaughtyDuk's [liquidGL](https://github.com/naughtyduk/liquidGL), distributed under the MIT License. MirrHub does not include the demo assets excluded by liquidGL's upstream license.

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import {CSS3DObject, CSS3DRenderer} from 'three/addons/renderers/CSS3DRenderer.js';
-import {createDeviceSignalField} from './particle-field.js';
 import liquidGL from './liquidGL.js';
 import {initializeI18n, getLanguage, setLanguage} from './i18n.js';
 
@@ -135,18 +134,18 @@ function initializeDockGlass() {
   try {
     dockGlass = liquidGL({
       target: '.device-dock-glass',
-      snapshot: 'body',
+      snapshot: '.gallery-viewport',
       resolution: Math.min(1.25, window.devicePixelRatio || 1),
       engine: 'auto',
       zIndex: 21,
       content: false,
       refraction: 0.012,
-      aberration: 0.08,
+      aberration: 0,
       bevelDepth: 0.065,
       bevelWidth: 0.1,
       frost: 2,
       shadow: false,
-      specular: true,
+      specular: false,
       reveal: 'none',
       interaction: 'none',
       tint: 'rgba(8, 14, 24, 0.28)'
@@ -161,19 +160,6 @@ function initializeDockGlass() {
 const dockGlassObserver = new MutationObserver(() => requestAnimationFrame(initializeDockGlass));
 dockGlassObserver.observe(deviceDock, {attributes: true, attributeFilter: ['class']});
 carouselCamera.position.z = 1050;
-
-createDeviceSignalField({
-  container: galleryViewport,
-  camera: carouselCamera,
-  getState: () => ({
-    deviceCount: knownDevices.length,
-    dragging: carouselDragging,
-    dragOffset: carouselDragOffset,
-    scanning: isScanning,
-    streaming: sessions.size > 0,
-    error: Boolean(lastDeviceError)
-  })
-});
 
 function browserDiagnostics() {
   return {
@@ -271,10 +257,13 @@ function pressAndroidKey(keycode, metaState = 0, session = active) {
 
 function pointerPosition(event, session = active) {
   const rect = session.video.getBoundingClientRect();
-  return {
-    x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-    y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
-  };
+  const displayX = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  const displayY = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+  if (session.video.closest('.device-card.phone-rotate-video')) {
+    // The mobile card rotates the landscape frame 90 degrees clockwise.
+    return {x: displayY, y: 1 - displayX};
+  }
+  return {x: displayX, y: displayY};
 }
 
 function sendPointer(event, action, session = active) {
@@ -635,12 +624,13 @@ function layoutCarousel() {
   if (!carouselObjects.length) { carouselRenderer.render(carouselScene, carouselCamera); return; }
   const width = galleryViewport.clientWidth;
   const height = galleryViewport.clientHeight;
+  const phoneLayout = window.matchMedia('(max-width: 640px), (max-width: 960px) and (max-height: 600px) and (orientation: landscape)').matches;
   const galleryBounds = galleryViewport.getBoundingClientRect();
   const dockTop = deviceDock.classList.contains('hidden')
     ? height
     : Math.max(0, Math.min(height, deviceDock.getBoundingClientRect().top - galleryBounds.top));
   const availableHeight = Math.max(180, dockTop);
-  const compactLayout = width <= 640;
+  const compactLayout = phoneLayout;
   const tabletLayout = width <= 1050;
   const preferredHeight = height * (compactLayout ? 0.58 : tabletLayout ? 0.66 : 0.7);
   const cardHeight = Math.round(Math.max(180, Math.min(preferredHeight, availableHeight * (compactLayout ? 0.84 : 0.9))));
@@ -657,10 +647,15 @@ function layoutCarousel() {
     const scale = carouselScale(magnitude);
     const angle = Math.atan(offset * 1.2);
     const session = sessions.get(object.userData.card.serial);
-    const aspectRatio = session?.videoAspectRatio || 1080 / 2400;
-    const cardWidth = Math.max(120, cardHeight * aspectRatio);
+    const videoAspectRatio = session?.videoAspectRatio || 1080 / 2400;
+    const rotateLandscapeVideo = phoneLayout && videoAspectRatio > 1;
+    const aspectRatio = rotateLandscapeVideo ? 1 / videoAspectRatio : videoAspectRatio;
+    const cardWidth = Math.max(phoneLayout ? 72 : 120, cardHeight * aspectRatio);
     object.element.style.height = `${cardHeight}px`;
     object.element.style.width = `${Math.round(cardWidth)}px`;
+    object.element.style.setProperty('--phone-video-width', `${cardHeight}px`);
+    object.element.style.setProperty('--phone-video-height', `${Math.round(cardWidth)}px`);
+    object.element.classList.toggle('phone-rotate-video', rotateLandscapeVideo);
     object.rotation.set(0, -angle, 0);
     object.scale.setScalar(scale);
     // Leave a small safety margin for CSS perspective and borders while
@@ -949,28 +944,64 @@ async function loadPhoneFiles(nextPath = '') {
     const entries = payload.entries || [];
     if (nextPath) {
       const up = document.createElement('button');
-      up.className = 'file-entry directory-entry';
-      up.textContent = '📁 ..';
+      up.type = 'button';
+      up.className = 'file-entry file-entry-directory file-entry-up';
+      const upCopy = document.createElement('span');
+      upCopy.className = 'file-entry-copy';
+      const upName = document.createElement('strong');
+      upName.textContent = '返回上一级';
+      const upMeta = document.createElement('small');
+      upMeta.textContent = '上级目录';
+      const upArrow = document.createElement('span');
+      upArrow.className = 'file-entry-action';
+      upArrow.setAttribute('aria-hidden', 'true');
+      upArrow.textContent = '‹';
+      upCopy.append(upName, upMeta);
+      up.append(upArrow, upCopy);
       up.addEventListener('click', () => loadPhoneFiles(nextPath.split('/').slice(0, -1).join('/')));
       list.appendChild(up);
     }
     entries.sort((a,b) => Number(b.isDir)-Number(a.isDir) || a.name.localeCompare(b.name));
     for (const entry of entries) {
-      const row = document.createElement('div');
-      row.className = 'file-entry';
-      const name = document.createElement(entry.isDir ? 'button' : 'span');
-      name.className = entry.isDir ? 'file-name directory-entry' : 'file-name';
-      name.textContent = `${entry.isDir ? '📁' : '📄'} ${entry.name}`;
-      if (entry.isDir) name.addEventListener('click', () => loadPhoneFiles([nextPath, entry.name].filter(Boolean).join('/')));
+      const row = document.createElement(entry.isDir ? 'button' : 'div');
+      row.className = `file-entry${entry.isDir ? ' file-entry-directory' : ''}`;
+      if (entry.isDir) row.type = 'button';
+      const copy = document.createElement('span');
+      copy.className = 'file-entry-copy';
+      const name = document.createElement('strong');
+      name.className = 'file-name';
+      name.textContent = entry.name;
       const meta = document.createElement('small');
-      meta.textContent = entry.isDir ? '文件夹' : formatBytes(entry.size);
-      row.append(name, meta);
-      if (!entry.isDir) {
+      const kind = document.createElement('span');
+      kind.textContent = entry.isDir ? '文件夹' : formatBytes(entry.size);
+      meta.appendChild(kind);
+      const date = formatFileDate(entry.modTime);
+      if (date) {
+        const separator = document.createElement('span');
+        separator.className = 'file-meta-separator';
+        separator.textContent = '|';
+        const modified = document.createElement('time');
+        modified.dateTime = entry.modTime;
+        modified.textContent = date;
+        meta.append(separator, modified);
+      }
+      copy.append(name, meta);
+      row.appendChild(copy);
+      if (entry.isDir) {
+        const arrow = document.createElement('span');
+        arrow.className = 'file-entry-action';
+        arrow.setAttribute('aria-hidden', 'true');
+        arrow.textContent = '›';
+        row.appendChild(arrow);
+        row.addEventListener('click', () => loadPhoneFiles([nextPath, entry.name].filter(Boolean).join('/')));
+      } else {
         const download = document.createElement('a');
         const downloadPath = [nextPath, entry.name].filter(Boolean).join('/');
         download.href = `/api/devices/${encodeURIComponent(serial)}/files/download?${new URLSearchParams({path:downloadPath})}`;
         download.className = 'download-file';
-        download.textContent = '下载';
+        download.textContent = '↓';
+        download.title = '下载';
+        download.setAttribute('aria-label', `下载 ${entry.name}`);
         row.appendChild(download);
       }
       list.appendChild(row);
@@ -1005,6 +1036,15 @@ function formatBytes(value) {
   let size = value, index = 0;
   while (size >= 1024 && index < units.length - 1) { size /= 1024; index += 1; }
   return `${size.toFixed(index ? 1 : 0)} ${units[index]}`;
+}
+
+function formatFileDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(getLanguage() === 'en' ? 'en-US' : 'zh-CN', {
+    month:'short', day:'numeric', year:date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  }).format(date);
 }
 
 function renderSelection(id, files) {
@@ -1884,10 +1924,11 @@ function setupSessionInput(session) {
     if (active !== session || !session.controlReady || !session.video.videoWidth) return;
     event.preventDefault();
     const position = pointerPosition(event, session);
+    const rotated = Boolean(session.video.closest('.device-card.phone-rotate-video'));
     sendControl({
       type: 'scroll', x: position.x, y: position.y,
-      hScroll: Math.max(-3, Math.min(3, -event.deltaX / 100)),
-      vScroll: Math.max(-3, Math.min(3, -event.deltaY / 100))
+      hScroll: Math.max(-3, Math.min(3, -(rotated ? event.deltaY : event.deltaX) / 100)),
+      vScroll: Math.max(-3, Math.min(3, (rotated ? event.deltaX : -event.deltaY) / 100))
     }, true, session);
   }, {passive: false});
   stage.addEventListener('keydown', event => {

@@ -59,6 +59,18 @@
 .streaming-card .card-preview::before{display:none}
 .session-viewer{position:absolute;z-index:1;inset:0;overflow:hidden;border-radius:inherit;background:#080b10;touch-action:none}
 .session-video{display:block;width:100%;height:100%;object-fit:cover;background:#080b10;pointer-events:none}
+.device-card.phone-rotate-video .session-video{
+  position:absolute;
+  left:50%;
+  top:50%;
+  width:var(--phone-video-width);
+  height:var(--phone-video-height);
+  max-width:none;
+  max-height:none;
+  object-fit:cover;
+  transform:translate(-50%,-50%) rotate(90deg);
+  transform-origin:center;
+}
 .session-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#080c12bd;color:#9ba9bc;font-size:10px;text-align:center;padding:14px;transition:opacity .35s}
 .session-overlay.ready{opacity:0;pointer-events:none}
 .session-overlay.failed{background:#0b1018d9;color:#e6a3a3}
@@ -284,6 +296,36 @@ input[type=checkbox],input[type=radio]{accent-color:#8ab9ff}
 .setting-with-unit span{color:#77879d;font-size:8px}
 .settings-actions{min-height:31px;margin-top:14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .settings-actions .settings-status,.settings-actions .concurrency-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.settings-footer{
+  min-height:72px;
+  margin:18px auto 2px;
+  padding:12px 16px 0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  border-top:1px solid rgba(158,176,203,.13);
+  color:#8291a6;
+  text-align:left;
+}
+.settings-footer-logo{width:44px;height:44px;flex:none;border-radius:10px;object-fit:cover}
+.settings-footer-copy{display:grid;gap:3px}
+.settings-footer-copy strong{color:#dfe9f8;font:600 12px Manrope,sans-serif}
+.settings-footer-copy span{font:9px "DM Mono",monospace;letter-spacing:.2px}
+.settings-github-link{
+  width:36px;
+  height:36px;
+  flex:none;
+  display:grid;
+  place-items:center;
+  border-radius:50%;
+  color:#dfe9f8;
+  background:rgba(255,255,255,.055);
+  transition:background .18s,transform .18s;
+}
+.settings-github-link:hover{background:rgba(255,255,255,.12);transform:translateY(-1px)}
+.settings-github-link:focus-visible{outline:2px solid #79a8ff;outline-offset:2px}
+.settings-github-link img{width:20px;height:20px;display:block;filter:invert(1);opacity:.86}
 
 @media(max-width:640px){
   .device-settings-sections{grid-template-columns:1fr}
@@ -465,6 +507,17 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
 
 #mobile-more-button{display:none}
 .mobile-more-dialog{width:min(480px,calc(100% - 24px))}
+.mobile-more-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.mobile-more-heading>div{min-width:0}
+.mobile-more-dialog .mobile-more-heading h2{margin-bottom:18px}
+.mobile-more-dialog .mobile-more-heading .dialog-close{
+  position:static;
+  flex:none;
+  margin:-4px -4px 0 0;
+  border-radius:50%;
+  background:rgba(255,255,255,.065);
+}
+.mobile-more-dialog .mobile-more-heading .dialog-close:hover{background:rgba(255,255,255,.12);color:#fff}
 .mobile-more-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .mobile-more-grid button{min-height:48px;padding:0 14px;display:flex;align-items:center;justify-content:flex-start;gap:10px;font-size:13px}
 .mobile-more-grid button span{width:24px;font-size:19px;text-align:center}
@@ -513,17 +566,22 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
     scrollbar-width:thin;
   }
   .device-dock.empty-dock{padding:14px}
-  .dock-heading{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:12px;margin-bottom:12px}
-  .dock-device-summary{gap:6px}
-  .dock-heading h2{font-size:18px;line-height:1.2}
+  .dock-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:12px;margin-bottom:12px}
+  .dock-device-summary{min-width:0;flex:1 1 auto;gap:6px}
+  .dock-heading h2{overflow:hidden;font-size:18px;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
   .stream-badge{font-size:12px}
   .dock-state{
-    width:100%;
-    display:grid;
-    grid-template-columns:repeat(3,minmax(0,1fr));
+    width:auto;
+    min-width:0;
+    max-width:none;
+    flex:0 0 auto;
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
+    flex-wrap:nowrap;
     gap:8px;
   }
-  .dock-state>*{width:100%;min-width:0}
+  .dock-state>*{width:auto;min-width:0}
   #fullscreen-button,#device-settings-button,#add-device-button,#scan-button{display:none!important}
   #mobile-more-button{display:inline-flex!important}
   .add-device-button,.scan-button{
@@ -585,6 +643,11 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
   .settings-actions{align-items:stretch;flex-direction:column;gap:10px}
   .settings-actions .settings-status,.settings-actions .concurrency-status{display:block;white-space:normal;font-size:11px;line-height:1.4}
   .settings-actions button,.dialog-cancel,.dialog-actions .scan-button,.danger-button{min-height:44px;padding:0 15px;font-size:13px}
+  .settings-footer{margin-top:16px;padding:15px 4px 2px;gap:10px}
+  .settings-footer-logo{width:42px;height:42px}
+  .settings-footer-copy strong{font-size:13px}
+  .settings-footer-copy span{font-size:9px}
+  .settings-github-link{width:40px;height:40px}
   .dialog-actions{flex-wrap:wrap;gap:10px}
   .dialog-actions>*{flex:1 1 120px}
   .pair-code-label input{height:54px;font-size:24px}
@@ -595,7 +658,7 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
   .file-entry small,.file-breadcrumb,.file-breadcrumb button{font-size:11px}
   .drop-zone{min-height:120px;font-size:13px}
   dialog .dialog-close{width:44px;height:44px;font-size:24px}
-  dialog.mobile-more-dialog{padding-top:24px}
+  dialog.mobile-more-dialog{padding-top:20px}
   .mobile-more-grid{grid-template-columns:1fr;gap:10px}
   .mobile-more-grid button{min-height:52px;padding:0 17px;font-size:14px}
   .mobile-more-grid button span{font-size:21px}
@@ -606,7 +669,7 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
   #fullscreen-close-button{width:44px;height:44px}
 }
 
-@media (max-width:900px) and (orientation:landscape){
+@media (max-width:960px) and (max-height:600px) and (orientation:landscape){
   html,body{width:100%;height:100%;min-height:0;overflow:hidden}
   .console-shell{min-height:100dvh;padding-bottom:0}
   .gallery-viewport{height:100dvh;min-height:0;margin-top:0}
@@ -620,4 +683,197 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
   .device-status-row{grid-template-columns:repeat(4,minmax(0,1fr))}
   dialog.pair-dialog,dialog.scan-dialog,dialog.feature-dialog{max-height:calc(100dvh - 12px)}
   .mobile-more-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+/* Give the angled device cards a visible rear edge, like a slim glass panel. */
+.device-card{
+  overflow:visible;
+  transform-style:preserve-3d;
+}
+.device-card::before{
+  content:"";
+  position:absolute;
+  z-index:-1;
+  inset:0;
+  border-radius:inherit;
+  transform:translateZ(-11px);
+  pointer-events:none;
+  background:linear-gradient(180deg,#52627a 0%,#29364b 8%,#131d2c 48%,#26354c 94%,#53657e 100%);
+  box-shadow:0 18px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.24);
+}
+.device-card.center-card::before{
+  background:linear-gradient(180deg,#64748d 0%,#303f55 8%,#192537 48%,#2d3d54 94%,#64748d 100%);
+}
+
+/* File manager: a calm, two-line list modeled after Android's folder browser. */
+dialog.file-dialog{
+  width:min(680px,calc(100% - 24px));
+  padding:28px 30px 24px;
+  overflow:hidden;
+}
+.file-dialog-heading{display:grid;gap:4px}
+.file-dialog-title-row{
+  min-height:40px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:20px;
+}
+.file-dialog .file-dialog-title-row h2{margin:0;font-size:24px}
+.file-dialog .file-dialog-title-row .dialog-close{
+  position:static;
+  width:36px;
+  height:36px;
+  flex:none;
+  padding:0;
+  display:grid;
+  place-items:center;
+  border-radius:50%;
+  color:#dce5f1;
+  background:rgba(255,255,255,.065);
+  font-size:24px;
+  line-height:1;
+}
+.file-dialog .file-dialog-title-row .dialog-close:hover{background:rgba(255,255,255,.12);color:#fff}
+.file-dialog .file-breadcrumb{
+  min-height:38px;
+  padding:2px 0 10px;
+  display:flex;
+  align-items:center;
+  gap:4px;
+  overflow-x:auto;
+  color:rgba(207,218,233,.42);
+  scrollbar-width:none;
+  white-space:nowrap;
+}
+.file-dialog .file-breadcrumb::-webkit-scrollbar{display:none}
+.file-dialog .file-breadcrumb button{
+  min-height:28px;
+  padding:0 7px;
+  border-radius:6px;
+  color:#b9c9de;
+  font-size:11px;
+}
+.file-dialog .file-breadcrumb button:hover{background:rgba(255,255,255,.07);color:#fff}
+.file-dialog .file-list{
+  max-height:min(62vh,600px);
+  padding:8px 14px;
+  display:block;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:12px;
+  background:none!important;
+  background-color:transparent!important;
+  background-image:none!important;
+  box-shadow:none!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+  scrollbar-color:rgba(255,255,255,.18) transparent;
+  scrollbar-width:thin;
+}
+.file-dialog .file-entry{
+  width:100%;
+  min-height:72px;
+  padding:12px 4px;
+  display:flex;
+  align-items:center;
+  gap:14px;
+  border:0;
+  border-bottom:1px solid rgba(255,255,255,.105);
+  border-radius:0;
+  background:transparent;
+  color:#f3f6fa;
+  text-align:left;
+  box-shadow:none;
+}
+.file-dialog .file-entry,
+.file-dialog .file-entry:hover,
+.file-dialog .file-entry:focus,
+.file-dialog .file-entry:focus-visible,
+.file-dialog .file-entry:active{
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  transform:none!important;
+}
+.file-dialog .file-entry:focus-visible{outline:1px solid rgba(255,255,255,.32);outline-offset:-2px}
+.file-dialog .file-entry-directory,
+.file-dialog .file-entry-directory:hover,
+.file-dialog .file-entry-directory:focus,
+.file-dialog .file-entry-directory:focus-visible,
+.file-dialog .file-entry-directory:active{
+  appearance:none;
+  -webkit-appearance:none;
+  background:none!important;
+  background-color:transparent!important;
+  background-image:none!important;
+  box-shadow:none!important;
+  filter:none!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+  transition:none;
+  -webkit-tap-highlight-color:transparent;
+}
+.file-dialog .file-entry-directory :is(.file-entry-copy,strong,small,span,time){
+  background:none!important;
+  background-color:transparent!important;
+  background-image:none!important;
+  box-shadow:none!important;
+}
+.file-dialog .file-entry:last-child{border-bottom:0}
+.file-dialog .file-entry-copy{min-width:0;display:grid;gap:5px;flex:1}
+.file-dialog .file-name,
+.file-dialog .file-entry-copy strong{
+  min-width:0;
+  overflow:hidden;
+  color:#f4f6f9;
+  font:500 17px/1.25 "DM Sans",Inter,sans-serif;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.file-dialog .file-entry small{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  overflow:hidden;
+  color:rgba(215,223,233,.55);
+  font:400 12px/1.3 "DM Sans",Inter,sans-serif;
+  white-space:nowrap;
+}
+.file-dialog .file-meta-separator{color:rgba(215,223,233,.28)}
+.file-dialog .file-entry-action{
+  width:26px;
+  flex:none;
+  color:rgba(224,231,239,.5);
+  font:300 35px/1 "Segoe UI",sans-serif;
+  text-align:center;
+}
+.file-dialog .file-entry-up{min-height:58px}
+.file-dialog .file-entry-up .file-entry-action{font-size:30px}
+.file-dialog .download-file{
+  width:38px;
+  height:38px;
+  flex:none;
+  display:grid;
+  place-items:center;
+  border-radius:50%;
+  color:#dce7f5;
+  background:rgba(255,255,255,.075);
+  font-size:21px;
+  line-height:1;
+  text-decoration:none;
+}
+.file-dialog .download-file:hover{background:rgba(255,255,255,.14);color:#fff}
+.file-dialog .dialog-error{min-height:22px;padding:8px 4px 0}
+
+@media(max-width:640px){
+  dialog.file-dialog{padding:22px 18px 18px}
+  .file-dialog .file-dialog-title-row h2{font-size:24px}
+  .file-dialog .file-dialog-title-row .dialog-close{width:40px;height:40px}
+  .file-dialog .file-list{max-height:calc(100dvh - 190px);padding:6px 12px;border-radius:10px}
+  .file-dialog .file-entry{min-height:76px;padding:13px 4px}
+  .file-dialog .file-name,.file-dialog .file-entry-copy strong{font-size:18px}
+  .file-dialog .file-entry small{font-size:13px}
+  .file-dialog .file-entry-action{font-size:36px}
 }

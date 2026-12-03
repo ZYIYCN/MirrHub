@@ -29,6 +29,8 @@ RUN apt-get update \
     && mkdir -p /root/.android /var/lib/mirrhub
 COPY --from=build /out/mirrhub /usr/local/bin/mirrhub
 COPY --from=build /out/mirrhub-capture.jar /usr/local/share/mirrhub/capture.jar
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/licenses/mirrhub/
+COPY web/vendor/liquidGL.LICENSE /usr/share/licenses/mirrhub/liquidGL.LICENSE
 ENV MIRRHUB_HTTP_ADDR=0.0.0.0:17890 \
     MIRRHUB_CAPTURE_HELPER=/usr/local/share/mirrhub/capture.jar \
     MIRRHUB_SETTINGS_PATH=/var/lib/mirrhub/settings.json \

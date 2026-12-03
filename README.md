@@ -1,8 +1,21 @@
-# MirrHub
+<div align="center">
+  <img src="assets/mirrhub_logo.png" alt="MirrHub Logo" width="200">
+  <h1>MirrHub</h1>
+  <p>自托管的 Android 多设备管理与实时投屏服务</p>
+  <p>简体中文 | <a href="README.en.md">English</a></p>
+  <p>
+    <a href="https://github.com/ZYIYCN/MirrHub/releases"><img src="https://img.shields.io/github/v/release/ZYIYCN/MirrHub?display_name=tag&sort=semver&label=Version" alt="最新版本"></a>
+    <a href="https://github.com/ZYIYCN/MirrHub/pkgs/container/mirrhub"><img src="https://img.shields.io/badge/Container-GHCR-2496ED" alt="GHCR 容器镜像"></a>
+    <img src="https://img.shields.io/badge/Platform-linux%2Famd64%20%7C%20linux%2Farm64-555555" alt="支持 linux/amd64 和 linux/arm64">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2EA44F" alt="MIT 许可证"></a>
+  </p>
+</div>
 
-简体中文 | [English](README.en.md)
+<p align="center">
+  <img src="assets/screenshots/mirrhub-dashboard.png" alt="MirrHub 多设备实时投屏界面" width="100%">
+</p>
 
-MirrHub 是一个自托管的 Android 手机管理与实时投屏服务。服务端常驻运行并维护设备连接，网页通过浏览器访问，可同时管理多台手机。
+MirrHub 服务端常驻运行并维护设备连接，通过浏览器即可同时管理和控制多台手机。
 
 ## 功能概览
 
@@ -13,12 +26,6 @@ MirrHub 是一个自托管的 Android 手机管理与实时投屏服务。服务
 - 支持 Linux amd64 和 arm64；Windows Docker Desktop 通常通过 Android 无线调试连接手机。
 
 ## 使用说明
-
-### 界面效果
-
-下图展示了 MirrHub 的多设备页面：中间为当前主设备，左右为其他设备卡片；底部区域显示主设备状态和控制操作。
-
-![MirrHub 多设备实时投屏界面](assets/screenshots/mirrhub-dashboard.png)
 
 ### 开始使用
 
@@ -113,11 +120,18 @@ docker compose logs -f mirrhub
 
 ## 手机连接方式
 
-### Android 无线调试
+### 无线连接
 
-无线调试适用于 Windows Docker Desktop 和无法把 USB 设备直通到容器的 NAS。先在手机开发者选项中启用“无线调试”，并保证手机与 Docker 主机处于可互通的局域网。网页中扫描设备后，选择设备并输入手机“无线调试”配对页面显示的配对码。配对成功后，设备才会加入列表。
+无线连接适用于 Windows Docker Desktop、Linux 和 NAS，不需要把手机 USB 设备映射进容器。手机与 Docker 主机必须位于可互通的局域网。
 
-也可以在容器中通过 ADB 命令配对。配对端口和连接端口是手机显示的两个不同端口：
+1. 在手机开发者选项中开启“无线调试”。
+2. 打开“使用配对码配对设备”页面，保持该页面显示。
+3. 在 MirrHub 网页点击“扫描局域网”，从扫描结果中选择手机。
+4. 输入手机显示的配对码。配对成功后，设备才会加入设备列表，服务以后会在后台自动重连。
+
+如果扫描不到设备，可点击网页中的“添加设备”，手动填写手机显示的 IP、配对端口和连接端口。配对端口与连接端口是两个不同端口，不要与网页端口 17890 或 WebRTC UDP 端口混淆。
+
+也可以直接在容器中完成配对和连接：
 
 ```sh
 docker compose exec -it mirrhub adb pair <手机IP>:<配对端口>
@@ -125,35 +139,41 @@ docker compose exec mirrhub adb connect <手机IP>:<连接端口>
 docker compose exec mirrhub adb devices -l
 ```
 
-请勿把上述端口与网页端口 17890 或 WebRTC UDP 端口混淆。
-
-### Linux 同时连接 USB 有线和无线调试设备
-
-Linux Docker 主机可以让同一个 MirrHub 容器同时管理 USB 有线设备和 Android 无线调试设备，不需要运行两个容器。无线调试走局域网，USB 调试走主机的 `/dev/bus/usb`；两种连接可并存。Windows Docker Desktop 通常无法把 USB 设备直接映射到 Linux 容器，因此 Windows 上使用无线调试。
-
-在 Linux/NAS 上同时启用两种方式时，使用项目提供的 `compose.linux-usb.yaml` 覆盖配置。它做两件事：使用 host 网络以便 ADB 在局域网发现无线调试设备，并把 USB 设备节点映射进容器。与基础文件一起启动：
+Linux/NAS 如果需要可靠地扫描局域网设备，可使用 `compose.linux-usb.yaml` 提供的 host 网络配置，即使没有插入 USB 手机也可以使用：
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
 ```
 
-此模式使用主机网络，网页 TCP 17890 和 WebRTC UDP 40000–40127 会直接监听在 NAS 主机上，因此不配置 Compose `ports` 映射；仍需在 NAS 防火墙中放行这些端口。NAS 若通过图形界面部署，请确认其支持 host 网络、映射 `/dev/bus/usb`，以及设备规则 `c 189:* rwm`。若界面不支持，可通过 NAS 的 SSH/命令行使用上述 Compose 命令。
+### USB 有线连接
 
-连接 USB 手机：启用手机的“USB 调试”，插入 Linux 主机，并在手机上确认该主机的 RSA 调试授权。连接无线手机：手机与 NAS 位于互通的局域网，启用“无线调试”，在 MirrHub 网页扫描设备，选择手机并输入配对页面显示的配对码。配对端口和之后的连接端口不同；配对成功的设备才会加入列表。之后服务会在后台重连。
+USB 有线连接适用于能够把 `/dev/bus/usb` 映射进容器的 Linux 或 NAS 主机。Windows Docker Desktop 通常无法直接把 USB 设备映射到 Linux 容器，Windows 上建议使用无线连接。
 
-可在容器中检查 USB 设备是否已授权：
+1. 使用项目提供的 USB 覆盖配置启动 MirrHub：
+
+   ```sh
+   docker compose -f compose.yaml -f compose.linux-usb.yaml up -d
+   ```
+
+2. 在手机开发者选项中开启“USB 调试”。
+3. 用数据线把手机连接到 Linux/NAS 主机。
+4. 在手机上确认该主机的 RSA 调试授权。授权完成后，设备会自动出现在 MirrHub 列表中。
+
+检查容器是否识别并获得手机授权：
 
 ```sh
 docker compose -f compose.yaml -f compose.linux-usb.yaml exec mirrhub adb devices -l
 ```
 
-如果 Linux 主机只连接无线设备，也可以使用这个 host 网络覆盖配置；它同时映射 USB，但无需插入 USB 手机。若坚持使用基础 bridge 网络，需确保 ADB 无线设备发现所需的局域网组播能够到达容器。
+该覆盖配置会映射 `/dev/bus/usb`，添加设备规则 `c 189:* rwm`，并使用 host 网络。网页 TCP 17890 和 WebRTC UDP 40000–40127 会直接监听在主机上，需要在主机或 NAS 防火墙中放行；不需要再配置 Compose `ports` 映射。使用 NAS 图形界面部署时，需确认界面支持这些设置，否则通过 SSH 使用上述 Compose 命令。
+
+同一个 Linux/NAS 容器可以同时连接 USB 手机和无线手机，不需要运行两个 MirrHub 容器；无线手机按上一节的步骤配对即可。
 
 ## NAS 部署提示
 
 - x86_64 NAS 选择 `linux/amd64` 镜像；ARM64 NAS 选择 `linux/arm64`。GHCR 的多架构镜像通常由 Docker 自动选择合适版本。
-- USB 和无线设备要同时使用时，采用上面的 `compose.linux-usb.yaml` 配置；同一服务会发现两种连接。
-- 只用 USB 时同样需要 USB 直通；只用无线时可使用 host 网络配置，不必插入 USB 设备。
+- 无线连接按“无线连接”章节配对；Linux/NAS 推荐使用 host 网络以保证局域网扫描正常。
+- USB 连接必须映射 `/dev/bus/usb` 并允许设备规则 `c 189:* rwm`；同一容器可以同时管理无线设备。
 - 在 NAS 防火墙中放行网页 TCP 17890 和 WebRTC UDP 40000–40127。
 - 局域网其他设备访问网页时，`MIRRHUB_ICE_HOST_CANDIDATE` 填 NAS 的局域网 IP。
 
@@ -214,12 +234,20 @@ git tag v1.0.1
 git push github v1.0.1
 ```
 
-版本标签不可复用；若该标签已存在，请递增版本号。GitHub Actions 中的 **Manual multi-architecture build** 仅验证构建，不发布镜像。
+版本标签不可复用；若该标签已存在，请递增版本号。
 
-需要在不发布版本的情况下验证镜像构建时，可进入 GitHub 仓库的 **Actions → Manual multi-architecture build → Run workflow** 手动运行独立 CI。手动 CI 会构建 `linux/amd64` 和 `linux/arm64`，但不会推送 GHCR、更新 `latest` 或创建 GitHub Release。正式发布仍只能由 `v*` 版本标签触发。
+需要手动构建镜像时，可进入 GitHub 仓库的 **Actions → Manual multi-architecture build → Run workflow**。构建完成后，打开这次 workflow run 页面，在 **Artifacts** 区域下载 `mirrhub-manual-images`，解压后会得到 `mirrhub-linux-amd64.tar.gz` 和 `mirrhub-linux-arm64.tar.gz`。在对应架构的 Linux Docker 主机上加载，例如：
+
+```sh
+docker load -i mirrhub-linux-amd64.tar.gz
+docker image ls mirrhub
+```
+
+ARM64 主机使用 `mirrhub-linux-arm64.tar.gz`。归档中的镜像标签包含触发构建的 commit SHA 和架构。手动构建产物只附在本次 Actions 运行中，保留 14 天；不会推送 GHCR、更新 `latest`，也不会加入 GitHub Release。正式发布仍只能由 `v*` 版本标签触发。
 
 ## 帮助与许可
 
 - 问题反馈：[GitHub Issues](https://github.com/ZYIYCN/MirrHub/issues)
 - 发布版本：[GitHub Releases](https://github.com/ZYIYCN/MirrHub/releases)
 - 许可证：MIT，见 [LICENSE](LICENSE)
+- 第三方组件声明：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。界面玻璃效果使用 NaughtyDuk 的 [liquidGL](https://github.com/naughtyduk/liquidGL)，按 MIT 许可证分发；MirrHub 未包含 liquidGL 上游许可证排除的演示素材。
