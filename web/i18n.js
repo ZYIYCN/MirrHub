@@ -52,6 +52,10 @@ const english = {
   '安装请求已到达手机，但系统拒绝了 USB 安装。请在手机上开启：': 'The install request reached the phone, but Android rejected USB installation. Enable this setting:',
   '设置 → 更多设置 → 开发者选项 → USB 安装': 'Settings → Additional settings → Developer options → USB installation',
   '开启后重新安装，并留意手机上的确认提示。如果同时遇到触摸控制权限错误，也请开启「USB 调试（安全设置）」。': 'Try installing again and approve the prompt on the phone. If touch control is also denied, enable “USB debugging (Security settings)”.',
+  'WEBRTC REQUIRED': 'WEBRTC REQUIRED', '浏览器不支持 WebRTC': 'Browser does not support WebRTC',
+  '当前浏览器无法创建实时投屏所需的 WebRTC 连接。': 'This browser cannot create the WebRTC connection required for live streaming.',
+  '请使用最新版 Chrome、Edge、Firefox 或 Safari，并确认浏览器未处于 IE 兼容模式，相关功能未被扩展或企业策略禁用。': 'Use the latest Chrome, Edge, Firefox, or Safari. Make sure IE compatibility mode is off and WebRTC is not blocked by an extension or enterprise policy.',
+  '检测结果': 'Detection result',
   '主设备全屏画面': 'Main device full screen', '退出全屏': 'Exit full screen', '操作失败': 'Operation failed',
   '读取中': 'Loading', '不可用': 'Unavailable', '受限': 'Restricted', '未连接': 'Disconnected', '未配对设备': 'Not paired',
   '等待设备连接': 'Waiting for device connection', '等待视频流': 'Waiting for video stream', '等待首帧': 'Waiting for first frame',
@@ -132,7 +136,8 @@ const english = {
   '正在扫描 Android 无线调试设备…': 'Scanning for Android Wireless debugging devices…',
   '正在查询无线调试连接服务…': 'Checking Wireless debugging connection services…',
   '已保存；留空则保留现有密码': 'Saved; leave blank to keep the current password', 'SMTP 密码': 'SMTP password',
-  '正在旋转': 'Rotating', '旋转后重连失败': 'Reconnection failed after rotation'
+  '正在旋转': 'Rotating', '旋转后重连失败': 'Reconnection failed after rotation',
+  '正在重建视频': 'Restarting video', '重建视频失败': 'Could not restart video'
 };
 
 let currentLanguage = 'zh-CN';

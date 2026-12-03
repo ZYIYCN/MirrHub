@@ -11,6 +11,7 @@ const galleryEmpty = document.querySelector('#gallery-empty');
 const scanButton = document.querySelector('#scan-button');
 const serviceNode = document.querySelector('#service-status');
 const deviceDock = document.querySelector('#device-dock');
+const deviceDockVisual = document.querySelector('.device-dock-visual');
 const deviceDockGlass = document.querySelector('.device-dock-glass');
 const pairDialog = document.querySelector('#pair-dialog');
 const pairForm = document.querySelector('#pair-form');
@@ -25,6 +26,7 @@ const fullscreenDialog = document.querySelector('#device-fullscreen-dialog');
 const fullscreenPreviewHost = document.querySelector('#fullscreen-preview-host');
 const mobileMoreButton = document.querySelector('#mobile-more-button');
 const mobileMoreDialog = document.querySelector('#mobile-more-dialog');
+const mobileStatusHost = document.querySelector('#mobile-status-host');
 const mobileSystemCommand = document.querySelector('#mobile-system-command');
 let fullscreenCardState = null;
 const addDeviceDialog = document.querySelector('#add-device-dialog');
@@ -59,6 +61,8 @@ const transferDialog = document.querySelector('#transfer-dialog');
 const installDialog = document.querySelector('#install-dialog');
 const inputPermissionDialog = document.querySelector('#input-permission-dialog');
 const installPermissionDialog = document.querySelector('#install-permission-dialog');
+const webRTCUnsupportedDialog = document.querySelector('#webrtc-unsupported-dialog');
+const webRTCSupportDetail = document.querySelector('#webrtc-support-detail');
 let fileDialogPath = '';
 let selectedTransferFiles = [];
 let selectedAPK = null;
@@ -150,6 +154,8 @@ function initializeDockGlass() {
       interaction: 'none',
       tint: 'rgba(8, 14, 24, 0.28)'
     });
+    const rendererCanvas = deviceDock.querySelector(':scope > canvas[data-liquid-ignore]');
+    if (rendererCanvas && deviceDockVisual) deviceDockVisual.prepend(rendererCanvas);
     document.documentElement.classList.add('liquid-glass-ready');
   } catch (error) {
     console.warn('LiquidGL initialization failed; using the CSS glass fallback.', error);
@@ -157,8 +163,23 @@ function initializeDockGlass() {
   }
 }
 
+let dockOverflowFrame = 0;
+function updateDockOverflow() {
+  cancelAnimationFrame(dockOverflowFrame);
+  dockOverflowFrame = requestAnimationFrame(() => {
+    const scrollable = deviceDock.scrollHeight > deviceDock.clientHeight + 1;
+    deviceDock.classList.toggle('dock-scrollable', scrollable);
+    if (!scrollable) deviceDock.scrollTop = 0;
+  });
+}
+
 const dockGlassObserver = new MutationObserver(() => requestAnimationFrame(initializeDockGlass));
 dockGlassObserver.observe(deviceDock, {attributes: true, attributeFilter: ['class']});
+const dockOverflowObserver = new ResizeObserver(updateDockOverflow);
+dockOverflowObserver.observe(deviceDock);
+deviceDock.querySelectorAll(':scope > .dock-heading, :scope > .device-status-row, :scope > .control-toolbar').forEach(element => dockOverflowObserver.observe(element));
+window.addEventListener('resize', updateDockOverflow);
+updateDockOverflow();
 carouselCamera.position.z = 1050;
 
 function browserDiagnostics() {
@@ -223,6 +244,24 @@ function setControlStatus(message, state = '') {
   controlStatus.textContent = message;
   controlStatus.className = `control-status ${state}`.trim();
   active?.viewer?.classList.toggle('control-ready', state === 'ready');
+}
+
+function webRTCPeerConnection() {
+  const PeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+  return typeof PeerConnection === 'function' ? PeerConnection : null;
+}
+
+function showWebRTCUnsupported(detail = 'RTCPeerConnection: unavailable') {
+  webRTCSupportDetail.textContent = detail;
+  if (!webRTCUnsupportedDialog.open) webRTCUnsupportedDialog.showModal();
+}
+
+function requireWebRTC() {
+  const PeerConnection = webRTCPeerConnection();
+  if (PeerConnection) return PeerConnection;
+  logError('浏览器未提供可构造的 RTCPeerConnection', browserDiagnostics());
+  showWebRTCUnsupported(`RTCPeerConnection: ${typeof window.RTCPeerConnection}`);
+  return null;
 }
 
 function showInputPermissionHelp(session, message) {
@@ -370,6 +409,7 @@ async function saveDeviceSettings() {
 
   saveSettingsButton.disabled = true;
   setSettingsStatus('保存中');
+  if (sessions.has(serial) && selectedSerial() === serial) setControlStatus('正在重建视频', 'ready');
   try {
     const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/settings`, {
       method: 'PUT',
@@ -380,10 +420,7 @@ async function saveDeviceSettings() {
     if (!response.ok) throw new Error(payload.error || '无法保存画质设置');
     logInfo('设备画质设置已保存到容器', {serial, ...payload});
     if (selectedSerial() === serial) setSettingsStatus('已保存');
-    if (sessions.has(serial)) {
-      await stopViewer(serial);
-      await startViewer(serial, {select: selectedSerial() === serial});
-    } else {
+    if (!sessions.has(serial)) {
       if (selectedSerial() === serial) setSettingsStatus('已保存到容器');
       renderDevices();
     }
@@ -444,6 +481,10 @@ function phoneIcon() {
 
 function esc(value) {
   return String(value || '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+}
+
+function iconMarkup(name, className = 'button-icon') {
+  return `<img class="${className}" src="/assets/icons/${name}.svg" alt="">`;
 }
 
 async function refreshDevices() {
@@ -523,13 +564,13 @@ function renderDevices() {
     element.className = `device-card${index === centerIndex ? ' center-card' : ''}${isViewing ? ' streaming-card' : ''}`;
     let previewContent;
     if (!device.paired) {
-      previewContent = '<button type="button" class="pair-card-action" data-action="pair" aria-label="配对设备" title="配对设备"><span>＋</span></button>';
+      previewContent = `<button type="button" class="pair-card-action" data-action="pair" aria-label="配对设备" title="配对设备">${iconMarkup('add')}</button>`;
     } else if (connected && isViewing) {
       previewContent = '';
     } else if (connected) {
-      previewContent = '<button type="button" class="view-card-action" data-action="view" aria-label="查看设备" title="查看设备"><span>▶</span></button>';
+      previewContent = `<button type="button" class="view-card-action" data-action="view" aria-label="查看设备" title="查看设备">${iconMarkup('play')}</button>`;
     } else {
-      previewContent = '<button type="button" class="view-card-action connect-card-action" data-action="connect" aria-label="连接设备" title="连接设备"><span>↻</span></button>';
+      previewContent = `<button type="button" class="view-card-action connect-card-action" data-action="connect" aria-label="连接设备" title="连接设备">${iconMarkup('rotate')}</button>`;
     }
     element.innerHTML = `<div class="card-topline"><div class="card-title-wrap"><div class="card-name">${esc(title)}</div><div class="card-address">${esc(device.endpoint || device.pairingEndpoint || device.serial || '')}</div></div><span class="card-state">${device.paired ? '<i class="green-dot"></i>' : ''}${connectedText}</span></div><div class="card-preview" data-preview="${index}">${previewContent}</div>`;
     const preview = element.querySelector(`[data-preview="${index}"]`);
@@ -746,6 +787,7 @@ function commitCenter(index, view = false) {
 }
 
 async function startViewerAfterWake(serial) {
+  if (!requireWebRTC()) return;
   try {
     const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/intent`, {
       method: 'POST',
@@ -952,10 +994,11 @@ async function loadPhoneFiles(nextPath = '') {
       upName.textContent = '返回上一级';
       const upMeta = document.createElement('small');
       upMeta.textContent = '上级目录';
-      const upArrow = document.createElement('span');
+      const upArrow = document.createElement('img');
       upArrow.className = 'file-entry-action';
       upArrow.setAttribute('aria-hidden', 'true');
-      upArrow.textContent = '‹';
+      upArrow.src = '/assets/icons/chevron-left.svg';
+      upArrow.alt = '';
       upCopy.append(upName, upMeta);
       up.append(upArrow, upCopy);
       up.addEventListener('click', () => loadPhoneFiles(nextPath.split('/').slice(0, -1).join('/')));
@@ -988,10 +1031,11 @@ async function loadPhoneFiles(nextPath = '') {
       copy.append(name, meta);
       row.appendChild(copy);
       if (entry.isDir) {
-        const arrow = document.createElement('span');
+        const arrow = document.createElement('img');
         arrow.className = 'file-entry-action';
         arrow.setAttribute('aria-hidden', 'true');
-        arrow.textContent = '›';
+        arrow.src = '/assets/icons/chevron-right.svg';
+        arrow.alt = '';
         row.appendChild(arrow);
         row.addEventListener('click', () => loadPhoneFiles([nextPath, entry.name].filter(Boolean).join('/')));
       } else {
@@ -999,7 +1043,7 @@ async function loadPhoneFiles(nextPath = '') {
         const downloadPath = [nextPath, entry.name].filter(Boolean).join('/');
         download.href = `/api/devices/${encodeURIComponent(serial)}/files/download?${new URLSearchParams({path:downloadPath})}`;
         download.className = 'download-file';
-        download.textContent = '↓';
+        download.innerHTML = iconMarkup('download');
         download.title = '下载';
         download.setAttribute('aria-label', `下载 ${entry.name}`);
         row.appendChild(download);
@@ -1289,7 +1333,7 @@ function endpointForIP(ip, port) {
 async function connectPairedDevice(device, button) {
   if (!device?.paired || !device.endpoint || !button || button.disabled) return;
   button.disabled = true;
-  button.innerHTML = '<span>…</span>';
+  button.innerHTML = iconMarkup('loading', 'button-icon spinning-icon');
   button.title = '正在连接';
   try {
     const response = await fetch('/api/connect', {
@@ -1308,7 +1352,7 @@ async function connectPairedDevice(device, button) {
     setControlStatus('设备已连接', 'ready');
   } catch (error) {
     button.disabled = false;
-    button.innerHTML = '<span>↻</span>';
+    button.innerHTML = iconMarkup('rotate');
     button.title = error.message;
     setControlStatus(error.message, 'error');
   }
@@ -1549,7 +1593,22 @@ document.querySelector('#transfer-open').addEventListener('click', () => {
   document.querySelector('#transfer-error').textContent = '';
   openFeatureDialog(transferDialog);
 });
-mobileMoreButton.addEventListener('click', () => mobileMoreDialog.showModal());
+const deviceStatusRow = document.querySelector('.device-status-row');
+const mobileLayout = window.matchMedia('(max-width: 640px)');
+function placeDeviceStatus() {
+  if (mobileMoreDialog.open && mobileLayout.matches) {
+    mobileStatusHost.append(deviceStatusRow);
+  } else {
+    document.querySelector('.control-toolbar').before(deviceStatusRow);
+  }
+  updateDockOverflow();
+}
+mobileMoreButton.addEventListener('click', () => {
+  mobileMoreDialog.showModal();
+  placeDeviceStatus();
+});
+mobileMoreDialog.addEventListener('close', placeDeviceStatus);
+mobileLayout.addEventListener('change', placeDeviceStatus);
 const mobileActionTargets = {
   fullscreen: fullscreenButton,
   settings: deviceSettingsButton,
@@ -1677,6 +1736,8 @@ async function waitForIceGathering(pc) {
 async function startViewer(serial, {select = true} = {}) {
   const device = knownDevices.find(item => item.serial === serial);
   if (!device) return;
+  const PeerConnection = requireWebRTC();
+  if (!PeerConnection) return;
   if (sessions.has(serial) || startingSessions.has(serial)) {
     const index = knownDevices.indexOf(device);
     if (select && index !== centerIndex) selectCenter(index, false);
@@ -1701,19 +1762,12 @@ async function startViewer(serial, {select = true} = {}) {
     return;
   }
   logInfo('开始建立投屏会话', {serial, ...browserDiagnostics()});
-  const PeerConnection = window.RTCPeerConnection || window.webkitRTCPeerConnection;
-  if (typeof PeerConnection !== 'function') {
-    const reason = `当前浏览器环境没有提供可用的 WebRTC 接口（RTCPeerConnection 类型：${typeof window.RTCPeerConnection}）。请确认 Edge 处于普通模式而非 IE 模式，并检查扩展或企业策略。`;
-    logError('浏览器未提供可构造的 RTCPeerConnection', browserDiagnostics());
-    if (selectedSerial() === serial) setControlStatus(reason, 'error');
-    startingSessions.delete(serial);
-    return;
-  }
   let pc;
   try {
     pc = new PeerConnection({bundlePolicy: 'max-bundle'});
   } catch (error) {
     logError('创建 RTCPeerConnection 失败', browserDiagnostics(), error);
+    showWebRTCUnsupported(`RTCPeerConnection: ${error.message || 'initialization failed'}`);
     if (selectedSerial() === serial) setControlStatus(`浏览器无法创建 WebRTC 连接：${error.message}`, 'error');
     startingSessions.delete(serial);
     return;
@@ -1961,42 +2015,28 @@ document.querySelectorAll('[data-keycode]').forEach(button => button.addEventLis
   pressAndroidKey(Number(button.dataset.keycode));
 }));
 
-function delay(milliseconds) {
-  return new Promise(resolve => setTimeout(resolve, milliseconds));
-}
-
-async function waitForControlReady(session, timeout = 12000) {
-  const deadline = Date.now() + timeout;
-  while (active === session && Date.now() < deadline) {
-    if (session.controlReady && session.video.videoWidth) return true;
-    await delay(150);
-  }
-  return false;
-}
-
-document.querySelector('#rotate-button').addEventListener('click', async () => {
+document.querySelector('#rotate-button').addEventListener('click', () => {
   const session = active;
   if (!session || !sendControl({type: 'command', command: 'rotate'})) return;
   setControlStatus('正在旋转', 'ready');
-  await delay(1200);
-  if (active !== session) return;
-  const serial = session.serial;
-  await stopViewer();
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    await delay(attempt === 0 ? 500 : 1000);
-    await refreshDevices();
-    await startViewer(serial);
-    const restarted = active;
-    if (restarted && await waitForControlReady(restarted)) {
-      setControlStatus('可操作', 'ready');
-      return;
-    }
-    await stopViewer();
-  }
-  setControlStatus('旋转后重连失败', 'error');
+  setTimeout(() => {
+    if (active === session && session.controlReady) setControlStatus('可操作', 'ready');
+  }, 3000);
 });
 
-systemCommand.addEventListener('change', () => {
+async function restartSharedCapture(serial) {
+  setControlStatus('正在重建视频', 'ready');
+  try {
+    const response = await fetch(`/api/devices/${encodeURIComponent(serial)}/stream/restart`, {method: 'POST'});
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || '重建视频失败');
+  } catch (error) {
+    logError('重建视频失败', {serial}, error);
+    setControlStatus(error.message, 'error');
+  }
+}
+
+systemCommand.addEventListener('change', async () => {
   const command = systemCommand.value;
   systemCommand.value = '';
   if (!command) return;
@@ -2005,7 +2045,7 @@ systemCommand.addEventListener('change', () => {
   } else if (command === 'reset-video') {
     const serial = active?.serial;
     if (!serial) return;
-    stopViewer().then(() => delay(500)).then(refreshDevices).then(() => startViewer(serial));
+    await restartSharedCapture(serial);
   } else {
     sendControl({type: 'command', command});
   }

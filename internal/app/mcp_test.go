@@ -88,10 +88,10 @@ func TestTruncateUTF8(t *testing.T) {
 	}
 }
 
-func TestAIControlUsesBrowserWriter(t *testing.T) {
+func TestAIControlUsesSharedCaptureWriter(t *testing.T) {
 	writer := &trackingWriteCloser{}
-	browser := &session{serial: "device-1", controlWriter: writer}
-	ai := &aiSession{id: "ai-1", serial: "device-1", browser: browser}
+	source := &captureSource{serial: "device-1", controlWriter: writer}
+	ai := &aiSession{id: "ai-1", serial: "device-1", source: source}
 	service := &Service{aiSessions: map[string]*aiSession{"device-1": ai}}
 	want := []byte{1, 2, 3, 4}
 	if err := service.writeAI("device-1", want); err != nil {
@@ -99,18 +99,18 @@ func TestAIControlUsesBrowserWriter(t *testing.T) {
 	}
 	got, closed := writer.snapshot()
 	if !bytes.Equal(got, want) {
-		t.Fatalf("browser writer got %v, want %v", got, want)
+		t.Fatalf("capture writer got %v, want %v", got, want)
 	}
 	if closed {
 		t.Fatal("browser writer was closed")
 	}
 }
 
-func TestStoppingAISessionKeepsBrowserWriterOpen(t *testing.T) {
+func TestStoppingAISessionKeepsCaptureWriterOpen(t *testing.T) {
 	writer := &trackingWriteCloser{}
-	browser := &session{serial: "device-1", controlWriter: writer}
+	source := &captureSource{serial: "device-1", controlWriter: writer}
 	ctx, cancel := context.WithCancel(context.Background())
-	ai := &aiSession{id: "ai-1", serial: "device-1", cancel: cancel, browser: browser, closed: make(chan struct{})}
+	ai := &aiSession{id: "ai-1", serial: "device-1", cancel: cancel, source: source, closed: make(chan struct{})}
 	service := &Service{aiSessions: map[string]*aiSession{"device-1": ai}}
 	go service.runAISessionLease(ctx, ai)
 	if err := service.stopAISession("device-1", "ai-1"); err != nil {
@@ -125,14 +125,14 @@ func TestStoppingAISessionKeepsBrowserWriterOpen(t *testing.T) {
 	}
 }
 
-func TestAttachAISessionReplacesStandaloneWriter(t *testing.T) {
+func TestAttachAISessionToCaptureReplacesStandaloneWriter(t *testing.T) {
 	standalone := &trackingWriteCloser{}
-	browserWriter := &trackingWriteCloser{}
+	captureWriter := &trackingWriteCloser{}
 	helperCancelled := make(chan struct{})
-	browser := &session{id: "web-1", serial: "device-1", controlWriter: browserWriter}
+	source := &captureSource{id: "capture-1", serial: "device-1", controlWriter: captureWriter}
 	ai := &aiSession{id: "ai-1", serial: "device-1", writer: standalone, helperCancel: func() { close(helperCancelled) }, ready: make(chan struct{})}
 	service := &Service{aiSessions: map[string]*aiSession{"device-1": ai}}
-	service.attachAISessionToBrowser(browser)
+	service.attachAISessionToCapture(source)
 	select {
 	case <-helperCancelled:
 	case <-time.After(time.Second):
@@ -144,14 +144,14 @@ func TestAttachAISessionReplacesStandaloneWriter(t *testing.T) {
 		t.Fatal("AI session was not marked ready")
 	}
 	_, oldClosed := standalone.snapshot()
-	_, browserClosed := browserWriter.snapshot()
+	_, captureClosed := captureWriter.snapshot()
 	if !oldClosed {
 		t.Fatal("standalone writer was not closed")
 	}
-	if browserClosed {
-		t.Fatal("browser writer was closed")
+	if captureClosed {
+		t.Fatal("capture writer was closed")
 	}
-	if ai.browser != browser {
-		t.Fatal("AI session did not attach to browser")
+	if ai.source != source {
+		t.Fatal("AI session did not attach to capture")
 	}
 }

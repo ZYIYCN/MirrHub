@@ -193,45 +193,22 @@ func validPackageName(value string) bool {
 func (current *session) setControlDataChannel(channel *webrtc.DataChannel) {
 	current.controlMu.Lock()
 	current.controlData = channel
-	ready := current.controlWriter != nil
+	ready := current.source != nil && current.source.controlWriterReady()
 	current.controlMu.Unlock()
 	if ready {
 		current.sendControlStatus("ready", "")
 	}
-}
-
-func (current *session) setControlWriter(writer io.WriteCloser) {
-	current.controlMu.Lock()
-	current.controlWriter = writer
-	ready := current.controlData != nil
-	current.controlMu.Unlock()
-	if ready {
-		current.sendControlStatus("ready", "")
-	}
-}
-
-func (current *session) clearControlWriter(writer io.WriteCloser) {
-	current.controlMu.Lock()
-	if current.controlWriter == writer {
-		current.controlWriter = nil
-	}
-	current.controlMu.Unlock()
 }
 
 func (current *session) controlWriterReady() bool {
-	current.controlMu.Lock()
-	defer current.controlMu.Unlock()
-	return current.controlWriter != nil
+	return current.source != nil && current.source.controlWriterReady()
 }
 
 func (current *session) writeControl(data []byte) error {
-	current.controlMu.Lock()
-	defer current.controlMu.Unlock()
-	if current.controlWriter == nil {
+	if current.source == nil {
 		return errors.New("Android control channel is not ready")
 	}
-	_, err := current.controlWriter.Write(data)
-	return err
+	return current.source.writeControl(data)
 }
 
 func (current *session) sendControlStatus(kind, message string) {

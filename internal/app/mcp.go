@@ -32,7 +32,7 @@ type aiSession struct {
 	cancel        context.CancelFunc
 	helperCancel  context.CancelFunc
 	writer        io.WriteCloser
-	browser       *session
+	source        *captureSource
 	mu            sync.Mutex
 	ready         chan struct{}
 	readyOnce     sync.Once
@@ -1078,21 +1078,16 @@ func (s *Service) startAISession(parent context.Context, serial string) (string,
 		cancel()
 		return "", errors.New("a control session is already active for this device")
 	}
-	for _, browser := range s.sessions {
-		if browser.serial == serial {
-			current.browser = browser
-			break
-		}
-	}
+	current.source = s.captures[serial]
 	s.aiSessions[serial] = current
 	s.mu.Unlock()
 	go s.runAISessionLease(leaseCtx, current)
 
 	current.mu.Lock()
-	browser := current.browser
+	source := current.source
 	current.mu.Unlock()
-	if browser != nil {
-		s.attachAISessionToBrowser(browser)
+	if source != nil {
+		s.attachAISessionToCapture(source)
 	} else if err := s.startStandaloneAIHelper(current); err != nil {
 		current.cancel()
 		<-current.closed
@@ -1153,7 +1148,7 @@ func (s *Service) startStandaloneAIHelper(current *aiSession) error {
 	}
 	helperClosed := make(chan struct{})
 	current.mu.Lock()
-	if current.browser != nil {
+	if current.source != nil {
 		current.mu.Unlock()
 		helperCancel()
 		_ = stdin.Close()
@@ -1187,7 +1182,7 @@ func (s *Service) startStandaloneAIHelper(current *aiSession) error {
 		_ = stdin.Close()
 		cleanup()
 		current.mu.Lock()
-		standalone := current.browser == nil && current.helperClosed == helperClosed
+		standalone := current.source == nil && current.helperClosed == helperClosed
 		if current.helperClosed == helperClosed {
 			current.helperCancel = nil
 			current.helperClosed = nil
@@ -1231,12 +1226,9 @@ func (s *Service) runAISessionLease(ctx context.Context, current *aiSession) {
 	close(current.closed)
 }
 
-func (s *Service) attachAISessionToBrowser(browser *session) {
-	if !browser.controlWriterReady() {
-		return
-	}
+func (s *Service) attachAISessionToCapture(source *captureSource) {
 	s.mu.RLock()
-	current := s.aiSessions[browser.serial]
+	current := s.aiSessions[source.serial]
 	s.mu.RUnlock()
 	if current == nil {
 		return
@@ -1247,8 +1239,11 @@ func (s *Service) attachAISessionToBrowser(browser *session) {
 	current.helperCancel = nil
 	current.writer = nil
 	current.helperClosed = nil
-	current.browser = browser
-	current.readyOnce.Do(func() { close(current.ready) })
+	current.source = source
+	ready := source.controlWriterReady()
+	if ready {
+		current.readyOnce.Do(func() { close(current.ready) })
+	}
 	current.mu.Unlock()
 	if helperCancel != nil {
 		helperCancel()
@@ -1257,7 +1252,7 @@ func (s *Service) attachAISessionToBrowser(browser *session) {
 		_ = writer.Close()
 	}
 	if s.cfg.Logger != nil {
-		s.cfg.Logger.Printf("AI session %s for device %s attached to browser stream %s", current.id, current.serial, browser.id)
+		s.cfg.Logger.Printf("AI session %s for device %s attached to shared browser capture %s", current.id, current.serial, source.id)
 	}
 }
 
@@ -1356,8 +1351,8 @@ func (s *Service) writeAI(serial string, data []byte) error {
 		return errors.New("SESSION_EXPIRED: call start_session first")
 	}
 	session.mu.Lock()
-	browser := session.browser
-	if browser == nil {
+	source := session.source
+	if source == nil {
 		defer session.mu.Unlock()
 		if session.writer == nil {
 			return errors.New("Android control channel is not ready")
@@ -1366,7 +1361,7 @@ func (s *Service) writeAI(serial string, data []byte) error {
 		return err
 	}
 	session.mu.Unlock()
-	return browser.writeControl(data)
+	return source.writeControl(data)
 }
 func (s *Service) sendTouch(serial, sessionID string, action int, pointer int64, x, y, pressure float64) error {
 	if _, err := s.aiSession(serial, sessionID); err != nil {

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"embed"
@@ -9,21 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/mirrhub/mirrhub/internal/adb"
-	"github.com/mirrhub/mirrhub/internal/video"
 	"github.com/pion/ice/v4"
-	"github.com/pion/rtp"
-	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -61,6 +55,7 @@ type Service struct {
 	inventoryReady   bool
 	deviceStatuses   map[string]cachedDeviceStatus
 	sessions         map[string]*session
+	captures         map[string]*captureSource
 	aiSessions       map[string]*aiSession
 	screens          map[string]screenSnapshot
 	artifacts        map[string]artifact
@@ -70,23 +65,22 @@ type Service struct {
 }
 
 type session struct {
-	id      string
-	serial  string
-	display adb.DisplayInfo
-	track   *webrtc.TrackLocalStaticRTP
-	peer    *webrtc.PeerConnection
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.RWMutex
-	status  string
-	message string
-	close   sync.Once
-	started sync.Once
-	quality DeviceSettings
+	id       string
+	serial   string
+	track    *webrtc.TrackLocalStaticRTP
+	peer     *webrtc.PeerConnection
+	source   *captureSource
+	ctx      context.Context
+	cancel   context.CancelFunc
+	mu       sync.RWMutex
+	status   string
+	message  string
+	close    sync.Once
+	rtpMu    sync.Mutex
+	rtpReady bool
 
-	controlMu     sync.Mutex
-	controlWriter io.WriteCloser
-	controlData   *webrtc.DataChannel
+	controlMu   sync.Mutex
+	controlData *webrtc.DataChannel
 }
 
 type sessionRequest struct {
@@ -135,6 +129,7 @@ func New(cfg Config) (*Service, error) {
 		paired:         pairedStore,
 		email:          emailStore,
 		sessions:       make(map[string]*session),
+		captures:       make(map[string]*captureSource),
 		deviceStatuses: make(map[string]cachedDeviceStatus),
 		aiSessions:     make(map[string]*aiSession),
 		screens:        make(map[string]screenSnapshot),
@@ -149,12 +144,14 @@ func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.index)
 	mux.HandleFunc("GET /assets/{name}", s.asset)
+	mux.HandleFunc("GET /assets/icons/{name}", s.iconAsset)
 	mux.HandleFunc("GET /api/devices", s.devices)
 	mux.HandleFunc("POST /api/scan", s.scanDevices)
 	mux.HandleFunc("POST /api/pair", s.pairDevice)
 	mux.HandleFunc("POST /api/connect", s.connectPairedDevice)
 	mux.HandleFunc("GET /api/devices/{serial}/settings", s.getDeviceSettings)
 	mux.HandleFunc("PUT /api/devices/{serial}/settings", s.putDeviceSettings)
+	mux.HandleFunc("POST /api/devices/{serial}/stream/restart", s.restartDeviceStream)
 	mux.HandleFunc("DELETE /api/devices/{serial}", s.deleteDevice)
 	mux.HandleFunc("GET /api/settings/concurrency", s.getConcurrencySettings)
 	mux.HandleFunc("PUT /api/settings/concurrency", s.putConcurrencySettings)
@@ -264,6 +261,22 @@ func (s *Service) asset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+func (s *Service) iconAsset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !strings.HasSuffix(name, ".svg") || strings.ContainsAny(name, `/\\`) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := s.cfg.WebFiles.ReadFile("icons/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(data)
+}
+
 func (s *Service) devices(w http.ResponseWriter, r *http.Request) {
 	devices, err := s.listDevices(r.Context())
 	if err != nil {
@@ -271,17 +284,19 @@ func (s *Service) devices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.RLock()
-	activeBySerial := make(map[string]*session, len(s.sessions))
+	activeBySerial := make(map[string]bool, len(s.captures))
 	activeSessions := make([]*session, 0, len(s.sessions))
+	for serial, source := range s.captures {
+		activeBySerial[serial] = source.statusSnapshot() != "error"
+	}
 	for _, current := range s.sessions {
-		activeBySerial[current.serial] = current
 		activeSessions = append(activeSessions, current)
 	}
 	s.mu.RUnlock()
 	ready := make(map[string]bool, len(devices))
 	for index := range devices {
 		ready[devices[index].Serial] = devices[index].State == "device"
-		if current := activeBySerial[devices[index].Serial]; current != nil && current.statusSnapshot() != "error" {
+		if activeBySerial[devices[index].Serial] {
 			if devices[index].State == "device" {
 				devices[index].State = "streaming"
 			}
@@ -332,7 +347,30 @@ func (s *Service) putDeviceSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, settings)
+	saved := s.settings.Get(serial)
+	s.mu.RLock()
+	source := s.captures[serial]
+	s.mu.RUnlock()
+	if source != nil {
+		source.restartWith(saved)
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Service) restartDeviceStream(w http.ResponseWriter, r *http.Request) {
+	serial, ok := s.readyDevice(w, r)
+	if !ok {
+		return
+	}
+	s.mu.RLock()
+	source := s.captures[serial]
+	s.mu.RUnlock()
+	if source == nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "device does not have an active stream"})
+		return
+	}
+	source.restartWith(s.settings.Get(serial))
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "restarting"})
 }
 
 func (s *Service) deleteDevice(w http.ResponseWriter, r *http.Request) {
@@ -481,22 +519,18 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	currentCount := 0
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service is shutting down"})
 		return
 	}
-	for _, current := range s.sessions {
-		currentCount++
-		if current.serial == request.Serial {
-			s.mu.Unlock()
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "this phone already has an active viewer"})
-			return
-		}
+	if len(s.sessions) >= s.maxPeerSessions() {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "maximum number of WebRTC viewers reached"})
+		return
 	}
-	if currentCount >= s.settings.MaxConcurrentSessions() {
+	if s.captures[request.Serial] == nil && len(s.captures) >= s.settings.MaxConcurrentSessions() {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "maximum number of active streams reached"})
 		return
@@ -587,26 +621,33 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	current = &session{id: id, serial: request.Serial, display: display, track: track, peer: peer, ctx: ctx, cancel: cancel, status: "connecting", quality: quality}
+	current = &session{id: id, serial: request.Serial, track: track, peer: peer, ctx: ctx, cancel: cancel, status: "connecting"}
+	var source *captureSource
 	s.mu.Lock()
-	if s.closed || len(s.sessions) >= s.settings.MaxConcurrentSessions() {
+	if s.closed || len(s.sessions) >= s.maxPeerSessions() {
 		s.mu.Unlock()
 		cancel()
 		_ = peer.Close()
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "session capacity changed; retry"})
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "WebRTC viewer capacity changed; retry"})
 		return
 	}
-	for _, existing := range s.sessions {
-		if existing.serial == request.Serial {
+	source = s.captures[request.Serial]
+	if source == nil {
+		if len(s.captures) >= s.settings.MaxConcurrentSessions() {
 			s.mu.Unlock()
 			cancel()
 			_ = peer.Close()
-			writeJSON(w, http.StatusConflict, map[string]string{"error": "this phone already has an active viewer"})
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "stream capacity changed; retry"})
 			return
 		}
+		source = newCaptureSource(id, request.Serial, display, quality)
+		s.captures[request.Serial] = source
 	}
+	current.source = source
+	source.addViewer(current)
 	s.sessions[id] = current
 	s.mu.Unlock()
+	s.attachAISessionToCapture(source)
 
 	peer.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if s.cfg.Logger != nil {
@@ -614,7 +655,8 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		}
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
-			current.started.Do(func() { go s.stream(current) })
+			current.source.start(s)
+			current.source.primeViewer(current)
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			if current.statusSnapshot() != "error" {
 				s.endSession(current)
@@ -634,6 +676,15 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	encoded, _ := json.Marshal(local)
 	writeJSON(w, http.StatusCreated, sessionResponse{ID: id, Answer: string(encoded)})
+}
+
+func (s *Service) maxPeerSessions() int {
+	if s.cfg.UDPMin != 0 && s.cfg.UDPMax >= s.cfg.UDPMin {
+		if ports := int(s.cfg.UDPMax-s.cfg.UDPMin) + 1; ports > 0 {
+			return ports
+		}
+	}
+	return s.settings.MaxConcurrentSessions()
 }
 
 func (s *Service) getSession(w http.ResponseWriter, r *http.Request) {
@@ -666,148 +717,6 @@ func (s *Service) closeSessionBeacon(w http.ResponseWriter, r *http.Request) {
 		s.closeSession(current)
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Service) stream(current *session) {
-	packetizer := rtp.NewPacketizer(1200, 0, 0, &codecs.H264Payloader{}, rtp.NewRandomSequencer(), 90000)
-	for current.ctx.Err() == nil {
-		if s.cfg.Logger != nil {
-			s.cfg.Logger.Printf("session %s for device %s starting MirrHub Android capture helper (max-size=%d, bitrate=%d, max-fps=%d)", current.id, current.serial, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
-		}
-		cmd, cleanupCapture, err := s.cfg.ADB.StartCapture(current.ctx, current.serial, current.id, current.display, current.quality.MaxSize, current.quality.Bitrate, current.quality.MaxFPS)
-		if err != nil {
-			s.failSession(current, err)
-			return
-		}
-		cleanupDone := false
-		cleanup := func() {
-			if !cleanupDone {
-				cleanupCapture()
-				cleanupDone = true
-			}
-		}
-		var captureStderr bytes.Buffer
-		cmd.Stderr = &captureStderr
-		stdin, err := cmd.StdinPipe()
-		if err != nil {
-			cleanup()
-			s.failSession(current, fmt.Errorf("could not open Android capture helper control pipe: %w", err))
-			return
-		}
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			_ = stdin.Close()
-			cleanup()
-			s.failSession(current, err)
-			return
-		}
-		if err := cmd.Start(); err != nil {
-			_ = stdin.Close()
-			cleanup()
-			s.failSession(current, fmt.Errorf("could not start Android capture helper: %w", err))
-			return
-		}
-		var orientationRestart atomic.Bool
-		firstPacket := true
-		current.setControlWriter(stdin)
-		s.attachAISessionToBrowser(current)
-		var previousPTS int64
-		streamErr := video.ReadEncodedFrames(stdout, func(frame video.EncodedFrame) error {
-			if current.ctx.Err() != nil {
-				return current.ctx.Err()
-			}
-			if frame.CodecFlags&controlResponseFlag != 0 {
-				if frame.CodecFlags&^controlResponseFlag == controlResponseDisplayChanged {
-					orientationRestart.Store(true)
-					current.mu.Lock()
-					current.status = "reconnecting"
-					current.message = "检测到手机屏幕方向变化，正在调整实时画面"
-					current.mu.Unlock()
-					if cmd.Process != nil {
-						_ = cmd.Process.Kill()
-					}
-					return nil
-				}
-				s.recordAIControlResponse(current.serial, frame.CodecFlags, frame.Data)
-				current.sendControlResponse(frame.CodecFlags, frame.Data)
-				return nil
-			}
-			if !firstPacket {
-				deltaUS := int64(0)
-				if previousPTS > 0 && frame.PTS > previousPTS {
-					deltaUS = frame.PTS - previousPTS
-				}
-				packetizer.SkipSamples(ptsDeltaTicks(deltaUS, current.quality.MaxFPS))
-			}
-			previousPTS = frame.PTS
-			for _, packet := range packetizer.Packetize(frame.Data, 0) {
-				if err := current.track.WriteRTP(packet); err != nil {
-					return err
-				}
-			}
-			firstPacket = false
-			firstFrame := false
-			current.mu.Lock()
-			if current.status != "streaming" {
-				current.status = "streaming"
-				current.message = ""
-				firstFrame = true
-			}
-			current.mu.Unlock()
-			if firstFrame && s.cfg.Logger != nil {
-				s.cfg.Logger.Printf("session %s for device %s received first video frame", current.id, current.serial)
-			}
-			return nil
-		})
-		if streamErr != nil {
-			_ = stdin.Close()
-		}
-		waitErr := cmd.Wait()
-		current.clearControlWriter(stdin)
-		_ = stdin.Close()
-		cleanup()
-		if s.cfg.Logger != nil && captureStderr.Len() > 0 {
-			s.cfg.Logger.Printf("session %s Android capture helper diagnostics:\n%s", current.id, strings.TrimSpace(captureStderr.String()))
-		}
-		if current.ctx.Err() != nil {
-			return
-		}
-		if orientationRestart.Load() {
-			display, displayErr := s.captureDisplay(current.ctx, current.serial, true)
-			if displayErr != nil {
-				s.failSession(current, fmt.Errorf("could not refresh Android display configuration after rotation: %w", displayErr))
-				return
-			}
-			current.display = display
-			firstPacket = true
-			previousPTS = 0
-			continue
-		}
-		if streamErr != nil && !errors.Is(streamErr, context.Canceled) {
-			if details := strings.TrimSpace(captureStderr.String()); details != "" {
-				streamErr = fmt.Errorf("%w; Android capture helper stderr: %s", streamErr, details)
-			}
-			s.failSession(current, fmt.Errorf("could not read Android H.264 stream: %w", streamErr))
-			return
-		}
-		if current.statusSnapshot() != "streaming" {
-			if waitErr == nil {
-				waitErr = errors.New("Android capture helper exited before producing a video frame")
-			} else {
-				waitErr = fmt.Errorf("Android capture helper exited before producing a video frame: %w", waitErr)
-			}
-			if details := strings.TrimSpace(captureStderr.String()); details != "" {
-				waitErr = fmt.Errorf("%w; capture helper stderr: %s", waitErr, details)
-			}
-			s.failSession(current, fmt.Errorf("Android capture helper failed: %w", waitErr))
-			return
-		}
-		select {
-		case <-current.ctx.Done():
-			return
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
 }
 
 func (s *Service) captureDisplay(ctx context.Context, serial string, refresh bool) (adb.DisplayInfo, error) {
@@ -854,18 +763,6 @@ func (current *session) statusSnapshot() string {
 	return current.status
 }
 
-func (s *Service) failSession(current *session, err error) {
-	current.mu.Lock()
-	current.status = "error"
-	current.message = err.Error()
-	current.mu.Unlock()
-	if s.cfg.Logger != nil {
-		s.cfg.Logger.Printf("session %s for device %s failed: %v", current.id, current.serial, err)
-	}
-	current.cancel()
-	_ = current.peer.Close()
-}
-
 func (s *Service) closeSession(current *session) {
 	current.close.Do(func() {
 		current.cancel()
@@ -880,21 +777,27 @@ func (s *Service) endSession(current *session) {
 }
 
 func (s *Service) removeSession(current *session) {
+	source := current.source
 	s.mu.Lock()
 	if s.sessions[current.id] == current {
 		delete(s.sessions, current.id)
 	}
-	var ai *aiSession
-	if candidate := s.aiSessions[current.serial]; candidate != nil {
-		candidate.mu.Lock()
-		if candidate.browser == current {
-			ai = candidate
-		}
-		candidate.mu.Unlock()
+	lastViewer := source != nil && source.removeViewer(current)
+	if lastViewer && s.captures[current.serial] == source {
+		delete(s.captures, current.serial)
 	}
+	ai := s.aiSessions[current.serial]
 	s.mu.Unlock()
-	if ai != nil {
-		ai.cancel()
+	if lastViewer {
+		source.stop()
+		if ai != nil {
+			ai.mu.Lock()
+			attached := ai.source == source
+			ai.mu.Unlock()
+			if attached {
+				ai.cancel()
+			}
+		}
 	}
 }
 

@@ -111,11 +111,13 @@
 @media(max-width:640px){.device-fullscreen-header{height:58px;min-height:58px;gap:9px;padding-right:12px;padding-left:12px}#fullscreen-device-state{font-size:9px}}
 .connect-card-action{border:1px solid #8bb5f7;background:linear-gradient(145deg,#dce9fc,#9fbbe5);color:#102038}.connect-card-action:disabled{opacity:.62;cursor:wait;transform:translateY(-32px)}
 .permission-path{margin:12px 0;padding:12px;border:1px solid #3d5577;border-radius:7px;background:#0b1420;color:#d8e6fa;font-size:12px;line-height:1.7;font-weight:600}
+#webrtc-support-detail{display:block;margin-top:4px;color:#a9c8f5;font:11px/1.6 "DM Mono",monospace;overflow-wrap:anywhere}
 :root,body{background:#000}
 .gallery-viewport{width:100vw;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw)}
 @media(max-width:640px){.gallery-viewport{margin-left:-12px;margin-right:-12px}}
 .device-dock{isolation:isolate;background:transparent;box-shadow:0 20px 58px #0008,0 1px 0 #ffffff0f inset}
-.device-dock-glass{position:absolute;z-index:0;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(145deg,rgba(20,33,49,.78),rgba(7,12,20,.7));backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);overflow:hidden}
+.device-dock-visual{position:absolute;z-index:0;inset:0;border-radius:inherit;pointer-events:none;overflow:hidden;contain:paint}
+.device-dock-glass{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(145deg,rgba(20,33,49,.78),rgba(7,12,20,.7));backdrop-filter:blur(16px) saturate(145%);-webkit-backdrop-filter:blur(16px) saturate(145%);overflow:hidden}
 .device-dock>.dock-heading,.device-dock>.device-status-row,.device-dock>.control-toolbar{position:relative;z-index:2}
 @media(prefers-reduced-transparency:reduce){.device-dock-glass{background:#0d1622f5;backdrop-filter:none;-webkit-backdrop-filter:none}}
 .concurrency-controls{align-items:center;gap:5px;padding-right:9px;border-right:1px solid var(--line);white-space:nowrap}.concurrency-controls label,.concurrency-controls>span{color:#7e8ca1;font:8px "DM Mono",monospace}.concurrency-controls input{width:54px;height:24px;padding:0 5px;border:1px solid #29394e;border-radius:4px;background:#101925;color:#d6deea;font:9px "DM Mono",monospace}.concurrency-status{min-width:42px;font-size:8px;color:#8494ab}.concurrency-status.error{color:#e89595}
@@ -134,7 +136,10 @@
 }
 
 button,input,select,dialog,.device-card,.device-dock,.file-list,.drop-zone,.empty-orbit{border:0}
-button{letter-spacing:0;transition:transform .18s ease,background-color .18s ease,box-shadow .18s ease,color .18s ease,opacity .18s ease}
+button{letter-spacing:0;transition:transform .18s ease,background-color .18s ease,box-shadow .18s ease,color .18s ease,opacity .18s ease;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none}
+button:focus{outline:none}
+button::-moz-focus-inner{border:0}
+button img{pointer-events:none;user-select:none;-webkit-user-drag:none}
 button:not(:disabled):active{transform:scale(.96)}
 button:focus-visible,input:focus-visible,select:focus-visible,.session-viewer:focus-visible{outline:0;box-shadow:0 0 0 2px rgba(255,255,255,.48),var(--glass-control-shadow)}
 
@@ -479,6 +484,21 @@ dialog.device-settings-dialog{
 }
 dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
 
+/* Button icons use local SVG assets so rendering never depends on platform glyph fonts. */
+.button-icon{display:block;width:16px;height:16px;flex:none;object-fit:contain;filter:brightness(0) invert(1);opacity:.88}
+.control-button{display:grid;place-items:center}
+.control-button .button-icon{width:15px;height:15px}
+.dialog-close{display:grid;place-items:center;padding:0}
+.dialog-close .button-icon,#fullscreen-close-button .button-icon{width:20px;height:20px}
+.view-card-action .button-icon,.pair-card-action .button-icon{width:28px;height:28px;filter:none;opacity:1}
+.connect-card-action .button-icon{width:27px;height:27px}
+.mobile-more-grid button .button-icon{width:22px;height:22px}
+.file-entry-action{width:18px;height:18px;flex:none;object-fit:contain;filter:brightness(0) invert(1);opacity:.68}
+.download-file{display:grid;place-items:center}
+.download-file .button-icon{width:17px;height:17px}
+.spinning-icon{animation:icon-spin .8s linear infinite}
+@keyframes icon-spin{to{transform:rotate(360deg)}}
+
 /* Match card playback actions to the frosted glass controls in the dock. */
 .device-card:not(.streaming-card) .card-preview{overflow:visible}
 .device-card .view-card-action,
@@ -518,6 +538,7 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
   background:rgba(255,255,255,.065);
 }
 .mobile-more-dialog .mobile-more-heading .dialog-close:hover{background:rgba(255,255,255,.12);color:#fff}
+.mobile-status-host{display:none}
 .mobile-more-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .mobile-more-grid button{min-height:48px;padding:0 14px;display:flex;align-items:center;justify-content:flex-start;gap:10px;font-size:13px}
 .mobile-more-grid button span{width:24px;font-size:19px;text-align:center}
@@ -560,11 +581,14 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
     bottom:max(8px,env(safe-area-inset-bottom,0px));
     max-height:56dvh;
     padding:14px;
-    overflow-y:auto;
-    overscroll-behavior:contain;
+    overflow-x:hidden;
+    overflow-y:hidden;
+    overscroll-behavior-x:none;
+    overscroll-behavior-y:none;
     border-radius:16px;
-    scrollbar-width:thin;
+    touch-action:manipulation;
   }
+  .device-dock.dock-scrollable{overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y;scrollbar-width:thin}
   .device-dock.empty-dock{padding:14px}
   .dock-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:nowrap;gap:12px;margin-bottom:12px}
   .dock-device-summary{min-width:0;flex:1 1 auto;gap:6px}
@@ -602,6 +626,9 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
     font-size:12px;
     line-height:1.35;
   }
+  .device-dock>.device-status-row{display:none}
+  .mobile-status-host{display:block;margin-bottom:16px}
+  .mobile-status-host .device-status-row{margin:0;padding:12px;background:rgba(255,255,255,.045)}
   .device-status-row span{gap:7px}
   .control-row{gap:8px;padding-bottom:2px}
   .control-group{padding:0;background:transparent}
@@ -877,3 +904,6 @@ dialog.file-dialog{
   .file-dialog .file-entry small{font-size:13px}
   .file-dialog .file-entry-action{font-size:36px}
 }
+
+.file-dialog img.file-entry-action{width:20px;height:20px}
+.file-dialog .download-file .button-icon{width:18px;height:18px}

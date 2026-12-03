@@ -200,11 +200,8 @@ func (s *Service) deviceStatus(w http.ResponseWriter, r *http.Request) {
 		s.cacheStatus(serial, status)
 	}
 	s.mu.RLock()
-	for _, current := range s.sessions {
-		if current.serial == serial && current.statusSnapshot() == "streaming" {
-			status["streaming"] = true
-			break
-		}
+	if source := s.captures[serial]; source != nil && source.statusSnapshot() == "streaming" {
+		status["streaming"] = true
 	}
 	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, status)
