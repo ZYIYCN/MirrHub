@@ -52,7 +52,8 @@ const settingsStatus = document.querySelector('#settings-status');
 const maxConcurrentInput = document.querySelector('#setting-max-concurrent');
 const saveConcurrencyButton = document.querySelector('#save-concurrency-button');
 const concurrencyStatus = document.querySelector('#concurrency-status');
-const controlStatus = document.querySelector('#control-status');
+const toastRegion = document.querySelector('#toast-region');
+let toastTimer = 0;
 const systemCommand = document.querySelector('#system-command');
 document.querySelector('.control-row').append(systemCommand);
 const emailForm = document.querySelector('#email-form');
@@ -211,7 +212,10 @@ function updateVideoLayout(session) {
     session.videoResolution = `${width} × ${height}`;
     session.videoAspectRatio = width / height;
     if (active === session) resolutionNode.textContent = session.videoResolution;
-    requestAnimationFrame(layoutCarousel);
+    requestAnimationFrame(() => {
+      layoutCarousel();
+      updateFullscreenPreviewLayout();
+    });
   }
 }
 
@@ -240,10 +244,22 @@ function setSettingsStatus(message, failed = false) {
   settingsStatus.classList.toggle('error', failed);
 }
 
+function showToast(message, state = '') {
+  if (!message) return;
+  clearTimeout(toastTimer);
+  toastRegion.className = `toast-region${state ? ` ${state}` : ''}`;
+  toastRegion.textContent = message;
+  // Restart the entrance transition when a new message replaces the current one.
+  void toastRegion.offsetWidth;
+  toastRegion.classList.add('visible');
+  toastTimer = window.setTimeout(() => {
+    toastRegion.classList.remove('visible');
+  }, state === 'error' ? 4000 : 2400);
+}
+
 function setControlStatus(message, state = '') {
-  controlStatus.textContent = message;
-  controlStatus.className = `control-status ${state}`.trim();
   active?.viewer?.classList.toggle('control-ready', state === 'ready');
+  showToast(message, state);
 }
 
 function webRTCPeerConnection() {
@@ -624,14 +640,12 @@ function openDeviceFullscreen() {
   if (!object || fullscreenCardState || !fullscreenDialog || !fullscreenPreviewHost) return;
   const preview = object.element.querySelector('.card-preview');
   if (!preview) return;
-  const session = sessions.get(knownDevices[centerIndex]?.serial);
-  const aspectRatio = session?.videoAspectRatio || 1080 / 2400;
-  preview.style.setProperty('--fullscreen-aspect', String(aspectRatio));
   const placeholder = document.createComment('device-card-preview');
   const parent = preview.parentNode;
   parent.insertBefore(placeholder, preview);
   fullscreenCardState = {preview, placeholder, parent, device: knownDevices[centerIndex], index: centerIndex};
   preview.classList.add('fullscreen-preview');
+  updateFullscreenPreviewLayout();
   fullscreenPreviewHost.append(preview);
   document.querySelector('#fullscreen-device-name').textContent = object.element.querySelector('.card-name')?.textContent || 'Android 设备';
   document.querySelector('#fullscreen-device-address').textContent = object.element.querySelector('.card-address')?.textContent || '';
@@ -645,12 +659,38 @@ function openDeviceFullscreen() {
 function restoreDeviceFullscreenPreview() {
   if (!fullscreenCardState) return;
   const {preview, placeholder, parent} = fullscreenCardState;
-  preview.classList.remove('fullscreen-preview');
+  preview.classList.remove('fullscreen-preview', 'phone-rotate-video');
   preview.style.removeProperty('--fullscreen-aspect');
+  preview.style.removeProperty('--fullscreen-video-width');
+  preview.style.removeProperty('--fullscreen-video-height');
   if (placeholder.parentNode) placeholder.replaceWith(preview);
   else parent.append(preview);
   fullscreenCardState = null;
   requestAnimationFrame(layoutCarousel);
+}
+
+function isPhoneLayout() {
+  return window.matchMedia('(max-width: 640px), (max-width: 960px) and (max-height: 600px) and (orientation: landscape)').matches;
+}
+
+function updateFullscreenPreviewLayout() {
+  if (!fullscreenCardState) return;
+  const {preview, device} = fullscreenCardState;
+  const session = sessions.get(device?.serial);
+  const videoAspectRatio = session?.videoAspectRatio || 1080 / 2400;
+  const rotateLandscapeVideo = isPhoneLayout() && videoAspectRatio > 1;
+  const displayAspectRatio = rotateLandscapeVideo ? 1 / videoAspectRatio : videoAspectRatio;
+  preview.style.setProperty('--fullscreen-aspect', String(displayAspectRatio));
+  preview.classList.toggle('phone-rotate-video', rotateLandscapeVideo);
+  if (!rotateLandscapeVideo) {
+    preview.style.removeProperty('--fullscreen-video-width');
+    preview.style.removeProperty('--fullscreen-video-height');
+  }
+  requestAnimationFrame(() => {
+    if (fullscreenCardState?.preview !== preview || !rotateLandscapeVideo) return;
+    preview.style.setProperty('--fullscreen-video-width', `${preview.clientHeight}px`);
+    preview.style.setProperty('--fullscreen-video-height', `${preview.clientWidth}px`);
+  });
 }
 
 function closeDeviceFullscreen() {
@@ -665,7 +705,7 @@ function layoutCarousel() {
   if (!carouselObjects.length) { carouselRenderer.render(carouselScene, carouselCamera); return; }
   const width = galleryViewport.clientWidth;
   const height = galleryViewport.clientHeight;
-  const phoneLayout = window.matchMedia('(max-width: 640px), (max-width: 960px) and (max-height: 600px) and (orientation: landscape)').matches;
+  const phoneLayout = isPhoneLayout();
   const galleryBounds = galleryViewport.getBoundingClientRect();
   const dockTop = deviceDock.classList.contains('hidden')
     ? height
@@ -1873,7 +1913,8 @@ async function checkSession(session) {
 }
 
 function showVideoError(session, message) {
-  if (session.lastError !== message) {
+  const isNewError = session.lastError !== message;
+  if (isNewError) {
     logError('投屏错误', {
       serial: session.serial,
       sessionId: session.id,
@@ -1894,7 +1935,7 @@ function showVideoError(session, message) {
   if (active === session) {
     streamBadge.className = 'stream-badge error';
     streamBadge.innerHTML = '<span class="green-dot"></span>投屏异常';
-    setControlStatus('投屏异常', 'error');
+    if (isNewError) setControlStatus('投屏异常', 'error');
   }
 }
 
@@ -2080,6 +2121,7 @@ saveSettingsButton.addEventListener('click', saveDeviceSettings);
 saveConcurrencyButton.addEventListener('click', saveConcurrencyLimit);
 window.addEventListener('resize', () => {
   for (const session of sessions.values()) updateVideoLayout(session);
+  updateFullscreenPreviewLayout();
 });
 const dockResizeObserver = new ResizeObserver(() => {
   if (carouselObjects.length) requestAnimationFrame(layoutCarousel);

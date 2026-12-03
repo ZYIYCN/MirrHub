@@ -108,6 +108,7 @@
 .fullscreen-preview-host{position:relative;flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#05080e}
 .fullscreen-preview.card-preview{width:min(calc(100vw - 32px),calc((100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))*var(--fullscreen-aspect,0.45)))!important;height:auto!important;max-height:calc(100dvh - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;aspect-ratio:var(--fullscreen-aspect,0.45)!important;min-height:0!important;flex:none!important;margin:0!important;border:1px solid #34445d!important;border-radius:9px!important;background:#05080e}
 .fullscreen-preview .session-viewer{border-radius:0}
+.fullscreen-preview.phone-rotate-video .session-video{position:absolute;left:50%;top:50%;width:var(--fullscreen-video-width,100%);height:var(--fullscreen-video-height,100%);max-width:none;max-height:none;object-fit:cover;transform:translate(-50%,-50%) rotate(90deg);transform-origin:center}
 @media(max-width:640px){.device-fullscreen-header{height:58px;min-height:58px;gap:9px;padding-right:12px;padding-left:12px}#fullscreen-device-state{font-size:9px}}
 .connect-card-action{border:1px solid #8bb5f7;background:linear-gradient(145deg,#dce9fc,#9fbbe5);color:#102038}.connect-card-action:disabled{opacity:.62;cursor:wait;transform:translateY(-32px)}
 .permission-path{margin:12px 0;padding:12px;border:1px solid #3d5577;border-radius:7px;background:#0b1420;color:#d8e6fa;font-size:12px;line-height:1.7;font-weight:600}
@@ -142,6 +143,35 @@ button::-moz-focus-inner{border:0}
 button img{pointer-events:none;user-select:none;-webkit-user-drag:none}
 button:not(:disabled):active{transform:scale(.96)}
 button:focus-visible,input:focus-visible,select:focus-visible,.session-viewer:focus-visible{outline:0;box-shadow:0 0 0 2px rgba(255,255,255,.48),var(--glass-control-shadow)}
+
+.toast-region{
+  position:fixed;
+  z-index:2000;
+  top:max(18px,env(safe-area-inset-top,0px));
+  left:50%;
+  width:max-content;
+  max-width:min(520px,calc(100vw - 32px));
+  padding:11px 17px;
+  overflow-wrap:anywhere;
+  border:1px solid rgba(255,255,255,.16);
+  border-radius:999px;
+  background:rgba(16,24,36,.9);
+  color:#edf4ff;
+  box-shadow:0 14px 38px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.18);
+  backdrop-filter:blur(20px) saturate(140%);
+  -webkit-backdrop-filter:blur(20px) saturate(140%);
+  font:500 12px/1.4 Manrope,"Segoe UI",sans-serif;
+  text-align:center;
+  pointer-events:none;
+  opacity:0;
+  visibility:hidden;
+  transform:translate(-50%,-12px);
+  transition:opacity .2s ease,transform .2s ease,visibility 0s linear .2s;
+}
+.toast-region.visible{opacity:1;visibility:visible;transform:translate(-50%,0);transition-delay:0s}
+.toast-region.ready{border-color:rgba(111,213,162,.3);background:rgba(13,42,31,.92)}
+.toast-region.error{border-color:rgba(239,128,128,.34);background:rgba(54,22,28,.94);color:#ffe8eb}
+@media(max-width:640px){.toast-region{top:max(12px,env(safe-area-inset-top,0px));max-width:calc(100vw - 24px);padding:10px 15px;font-size:12px}}
 
 .device-card{
   border:0;
@@ -491,6 +521,7 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
 .dialog-close{display:grid;place-items:center;padding:0}
 .dialog-close .button-icon,#fullscreen-close-button .button-icon{width:20px;height:20px}
 .view-card-action .button-icon,.pair-card-action .button-icon{width:28px;height:28px;filter:none;opacity:1}
+.view-card-action:not(.connect-card-action) .button-icon{filter:brightness(0) invert(1)}
 .connect-card-action .button-icon{width:27px;height:27px}
 .mobile-more-grid button .button-icon{width:22px;height:22px}
 .file-entry-action{width:18px;height:18px;flex:none;object-fit:contain;filter:brightness(0) invert(1);opacity:.68}

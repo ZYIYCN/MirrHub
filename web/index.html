@@ -11,6 +11,7 @@
   </script>
 </head>
 <body>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="console-shell">
     <section id="gallery-viewport" class="gallery-viewport" aria-label="设备卡片，可左右拖动或滚动鼠标滚轮切换">
       <div id="gallery-root" class="gallery-root"></div>
@@ -28,7 +29,6 @@
           <div class="control-group nav-controls"><button type="button" class="control-button" data-keycode="4" title="返回" aria-label="返回"><img class="button-icon" src="/assets/icons/back.svg" alt=""></button><button type="button" class="control-button" data-keycode="3" title="主页" aria-label="主页"><img class="button-icon" src="/assets/icons/home.svg" alt=""></button><button type="button" class="control-button" data-keycode="187" title="最近任务" aria-label="最近任务"><img class="button-icon" src="/assets/icons/recents.svg" alt=""></button><button type="button" class="control-button" data-keycode="24" title="增大音量" aria-label="增大音量"><img class="button-icon" src="/assets/icons/volume-up.svg" alt=""></button><button type="button" class="control-button" data-keycode="25" title="减小音量" aria-label="减小音量"><img class="button-icon" src="/assets/icons/volume-down.svg" alt=""></button><button type="button" class="control-button" data-keycode="26" title="电源键" aria-label="电源键"><img class="button-icon" src="/assets/icons/power.svg" alt=""></button><button type="button" id="rotate-button" class="control-button" title="旋转屏幕" aria-label="旋转屏幕"><img class="button-icon" src="/assets/icons/rotate.svg" alt=""></button></div>
           <div class="control-group system-controls"><button type="button" id="screen-on-button" class="command-button">亮屏</button><select id="system-command" class="command-select" aria-label="操作选项"><option value="">操作选项</option><option value="notifications">通知栏</option><option value="quick-settings">快捷设置</option><option value="collapse-panels">收起面板</option><option value="screen-off">关闭屏幕</option><option value="key:82">菜单键</option><option value="key:164">静音键</option><option value="hard-keyboard">实体键盘设置</option><option value="reset-video">重建视频</option></select></div>
           <div class="control-group extra-controls"><button type="button" id="install-open" class="command-button">安装 APK</button><button type="button" id="transfer-open" class="command-button">文件传输</button><button type="button" id="files-open" class="command-button">文件管理</button></div>
-          <span id="control-status" class="control-status">控制通道未连接</span>
         </div>
       </div>
     </section>
