@@ -139,7 +139,7 @@ function initializeCarouselShellRenderer() {
 
     const ambientLight = new THREE.HemisphereLight(0xd8dde6, 0x05070c, 1.05);
     const keyLight = new THREE.DirectionalLight(0xffffff, 3.2);
-    keyLight.position.set(-620, 520, 900);
+    keyLight.position.set(0, 620, 900);
     keyLight.target.position.set(0, 0, -100);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
@@ -152,9 +152,12 @@ function initializeCarouselShellRenderer() {
     keyLight.shadow.bias = -0.00015;
     keyLight.shadow.normalBias = 1.5;
 
-    const rimLight = new THREE.DirectionalLight(0xb9c2cf, 0.32);
-    rimLight.position.set(720, -140, 280);
-    rimLight.target.position.set(0, 0, -70);
+    const leftFillLight = new THREE.DirectionalLight(0xb9c2cf, 0.52);
+    leftFillLight.position.set(-720, -140, 280);
+    leftFillLight.target.position.set(0, 0, -70);
+    const rightFillLight = new THREE.DirectionalLight(0xb9c2cf, 0.52);
+    rightFillLight.position.set(720, -140, 280);
+    rightFillLight.target.position.set(0, 0, -70);
 
     const shadowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(5000, 2600),
@@ -164,7 +167,16 @@ function initializeCarouselShellRenderer() {
     shadowPlane.receiveShadow = true;
     shadowPlane.material.depthWrite = false;
 
-    carouselScene.add(ambientLight, keyLight, keyLight.target, rimLight, rimLight.target, shadowPlane);
+    carouselScene.add(
+      ambientLight,
+      keyLight,
+      keyLight.target,
+      leftFillLight,
+      leftFillLight.target,
+      rightFillLight,
+      rightFillLight.target,
+      shadowPlane
+    );
     galleryRoot.prepend(renderer.domElement);
     document.documentElement.classList.add('device-shell-webgl');
     return renderer;

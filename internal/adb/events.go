@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ type PhoneEvent struct {
 	Date    int64
 	Address string
 	Body    string
+	Type    int
 }
 
 var eventFieldPattern = regexp.MustCompile(`(?:^|, )([A-Za-z_]+)=`)
@@ -61,16 +63,28 @@ func (c *Client) RecentSMSAfter(ctx context.Context, serial string, afterMillis,
 		return nil, fmt.Errorf("invalid phone event ID")
 	}
 	after := strconv.FormatInt(afterMillis, 10)
-	id := strconv.FormatInt(afterID, 10)
 	smsOutput, err := c.contentQuery(ctx, serial,
+		"content", "query", "--uri", "content://sms",
+		"--projection", "_id:address:date:body:type",
+		"--where", "type=1 AND date >= "+after,
+		"--sort", "date ASC")
+	if err == nil {
+		events := incomingSMSEvents(parsePhoneEvents(string(smsOutput), "address"))
+		return phoneEventsAfter(events, afterMillis, afterID), nil
+	}
+
+	// AOSP exposes every received SMS through the root table, including messages
+	// that OEM apps classify as notifications. Keep the inbox URI as a fallback
+	// for ROMs that restrict root-table access to the shell user.
+	inboxOutput, inboxErr := c.contentQuery(ctx, serial,
 		"content", "query", "--uri", "content://sms/inbox",
 		"--projection", "_id:address:date:body",
-		"--where", "date > "+after+" OR (date = "+after+" AND _id > "+id+")",
+		"--where", "date >= "+after,
 		"--sort", "date ASC")
-	if err != nil {
-		return nil, fmt.Errorf("read SMS inbox: %w", err)
+	if inboxErr != nil {
+		return nil, fmt.Errorf("read SMS table (%v) and inbox fallback: %w", err, inboxErr)
 	}
-	return parsePhoneEvents(string(smsOutput), "address"), nil
+	return phoneEventsAfter(parsePhoneEvents(string(inboxOutput), "address"), afterMillis, afterID), nil
 }
 
 // RecentPhoneEvents reads both event types. Independent methods allow callers to
@@ -213,7 +227,42 @@ func parsePhoneEvents(output, addressField string) []PhoneEvent {
 		if idErr != nil || dateErr != nil {
 			continue
 		}
-		events = append(events, PhoneEvent{ID: id, Date: date, Address: fields[addressField], Body: fields["body"]})
+		eventType := -1
+		if value, ok := fields["type"]; ok {
+			if parsed, err := strconv.Atoi(value); err == nil {
+				eventType = parsed
+			}
+		}
+		events = append(events, PhoneEvent{ID: id, Date: date, Address: fields[addressField], Body: fields["body"], Type: eventType})
 	}
 	return events
+}
+
+func incomingSMSEvents(events []PhoneEvent) []PhoneEvent {
+	filtered := events[:0]
+	for _, event := range events {
+		if event.Type == 1 {
+			filtered = append(filtered, event)
+		}
+	}
+	return filtered
+}
+
+// Some OEM SMS providers reject compound selections or ignore the requested
+// sort order. Query the indexed date column with a simple predicate, then apply
+// the exact date/id cursor locally so no message is skipped or duplicated.
+func phoneEventsAfter(events []PhoneEvent, afterMillis, afterID int64) []PhoneEvent {
+	sort.SliceStable(events, func(left, right int) bool {
+		if events[left].Date == events[right].Date {
+			return events[left].ID < events[right].ID
+		}
+		return events[left].Date < events[right].Date
+	})
+	filtered := events[:0]
+	for _, event := range events {
+		if event.Date > afterMillis || event.Date == afterMillis && event.ID > afterID {
+			filtered = append(filtered, event)
+		}
+	}
+	return filtered
 }

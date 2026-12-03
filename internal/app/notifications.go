@@ -136,7 +136,8 @@ func (s *Service) monitorDevices(ctx context.Context) {
 const (
 	smsPollInterval        = 5 * time.Second
 	missedCallPollInterval = 15 * time.Second
-	phoneQueryTimeout      = 4 * time.Second
+	smsQueryTimeout        = 8 * time.Second
+	callQueryTimeout       = 4 * time.Second
 	phoneQueryConcurrency  = 8
 	phoneEmailConcurrency  = 4
 	phonePollMaxBackoff    = 60 * time.Second
@@ -295,7 +296,7 @@ func (s *Service) pollPhoneEvents(ctx context.Context, coordinator *phonePollCoo
 			return
 		}
 		started := time.Now()
-		queryCtx, cancel := context.WithTimeout(ctx, phoneQueryTimeout)
+		queryCtx, cancel := context.WithTimeout(ctx, smsQueryTimeout)
 		messages, smsErr = s.cfg.ADB.RecentSMSAfter(queryCtx, device.Serial, cursor.SMSDate, cursor.SMSID)
 		cancel()
 		<-coordinator.slots
@@ -309,7 +310,7 @@ func (s *Service) pollPhoneEvents(ctx context.Context, coordinator *phonePollCoo
 			return
 		}
 		started := time.Now()
-		queryCtx, cancel := context.WithTimeout(ctx, phoneQueryTimeout)
+		queryCtx, cancel := context.WithTimeout(ctx, callQueryTimeout)
 		calls, callErr = s.cfg.ADB.RecentMissedCallsAfter(queryCtx, device.Serial, cursor.CallDate, cursor.CallID)
 		cancel()
 		<-coordinator.slots
