@@ -1,7 +1,6 @@
 name: Publish multi-architecture image
 
 on:
-  workflow_dispatch:
   push:
     tags:
       - "v*"
@@ -61,7 +60,6 @@ jobs:
           tags: |
             type=ref,event=tag
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value=manual-ci,enable=${{ github.event_name == 'workflow_dispatch' }}
 
       - name: Build amd64 and arm64 images
         uses: docker/build-push-action@v6

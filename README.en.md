@@ -194,7 +194,7 @@ docker compose up -d
 
 The repository's `compose.yaml` builds from the checked-out source and is intended for development or custom builds. For a regular deployment, use the published GHCR image above. Publishers create multi-architecture images and GitHub Releases only by pushing a `v*` version tag; pushes to `main` or `master` do not publish stable images.
 
-To validate the image build without publishing a release, open **Actions → Publish multi-architecture image → Run workflow** in the GitHub repository. A manual CI run builds both `linux/amd64` and `linux/arm64`, but does not push to GHCR, update `latest`, or create a GitHub Release. Production publishing remains restricted to `v*` version tags.
+To validate the image build without publishing a release, open **Actions → Manual multi-architecture build → Run workflow** in the GitHub repository. This separate manual CI workflow builds both `linux/amd64` and `linux/arm64`, but does not push to GHCR, update `latest`, or create a GitHub Release. Production publishing remains restricted to `v*` version tags.
 
 ## Support and license
 
