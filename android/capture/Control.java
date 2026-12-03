@@ -337,6 +337,14 @@ final class Control implements Runnable {
             case 7:
                 new ProcessBuilder("am", "start", "-a", "android.settings.HARD_KEYBOARD_SETTINGS").start();
                 return;
+            case 8:
+                try {
+                    Main.requestKeyFrame();
+                } catch (Throwable error) {
+                    System.err.println(TAG + ": keyframe request unavailable: " + error);
+                    System.err.flush();
+                }
+                return;
             default:
                 throw new IllegalArgumentException("unknown device command " + command);
         }

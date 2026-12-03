@@ -65,19 +65,26 @@ type Service struct {
 }
 
 type session struct {
-	id       string
-	serial   string
-	track    *webrtc.TrackLocalStaticRTP
-	peer     *webrtc.PeerConnection
-	source   *captureSource
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.RWMutex
-	status   string
-	message  string
-	close    sync.Once
-	rtpMu    sync.Mutex
-	rtpReady bool
+	id        string
+	serial    string
+	track     *webrtc.TrackLocalStaticRTP
+	rtpSender *webrtc.RTPSender
+	peer      *webrtc.PeerConnection
+	source    *captureSource
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.RWMutex
+	status    string
+	message   string
+	close     sync.Once
+
+	videoQueueMu       sync.Mutex
+	videoQueue         chan *sharedVideoFrame
+	videoActive        bool
+	videoNeedsKeyframe bool
+	videoWriterOnce    sync.Once
+	audioQueue         chan []byte
+	audioWriterOnce    sync.Once
 
 	controlMu   sync.Mutex
 	controlData *webrtc.DataChannel
@@ -557,7 +564,8 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not initialize WebRTC"})
 		return
 	}
-	if _, err = peer.AddTrack(track); err != nil {
+	rtpSender, err := peer.AddTrack(track)
+	if err != nil {
 		_ = peer.Close()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not add video track"})
 		return
@@ -649,7 +657,12 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	current = &session{id: id, serial: request.Serial, track: track, peer: peer, ctx: ctx, cancel: cancel, status: "connecting"}
+	current = &session{
+		id: id, serial: request.Serial, track: track, rtpSender: rtpSender,
+		peer: peer, ctx: ctx, cancel: cancel, status: "connecting",
+		videoQueue: make(chan *sharedVideoFrame, videoQueueCapacity),
+		audioQueue: make(chan []byte, audioQueueCapacity),
+	}
 	var source *captureSource
 	s.mu.Lock()
 	if s.closed || len(s.sessions) >= s.maxPeerSessions() {
@@ -676,6 +689,8 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 	s.sessions[id] = current
 	s.mu.Unlock()
 	s.attachAISessionToCapture(source)
+	current.startAudioWriter()
+	go current.readRTCP()
 
 	peer.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if s.cfg.Logger != nil {
@@ -683,8 +698,9 @@ func (s *Service) createSession(w http.ResponseWriter, r *http.Request) {
 		}
 		switch state {
 		case webrtc.PeerConnectionStateConnected:
+			current.activateVideoWriter(s)
 			current.source.start(s)
-			current.source.primeViewer(current)
+			current.source.requestKeyframe()
 		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
 			if current.statusSnapshot() != "error" {
 				s.endSession(current)

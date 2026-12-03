@@ -748,7 +748,30 @@ dialog.device-settings-dialog::-webkit-scrollbar{display:none;width:0;height:0}
   .mobile-more-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 
-/* Give the angled device cards a visible rear edge, like a slim glass panel. */
+/* WebGL draws the real rounded shell behind the interactive CSS3D front face. */
+.gallery-root .device-shell-renderer{
+  position:absolute;
+  z-index:0;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+}
+.gallery-root .css3d-renderer{z-index:1}
+.device-shell-webgl .device-card{
+  overflow:visible;
+  transform-style:flat;
+  border-radius:10px;
+}
+.device-shell-webgl .device-card::before{display:none}
+.device-shell-webgl .device-card::after{
+  background:
+    radial-gradient(ellipse at var(--card-specular-x,30%) -12%,rgba(255,255,255,.2),transparent 42%),
+    linear-gradient(145deg,rgba(255,255,255,.07),transparent 22%,transparent 78%,rgba(123,159,208,.035));
+  opacity:.52;
+}
+
+/* Retain a lightweight rear plate when WebGL is unavailable. */
 .device-card{
   overflow:visible;
   transform-style:preserve-3d;

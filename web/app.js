@@ -114,6 +114,7 @@ let isScanning = false;
 let carouselScene = new THREE.Scene();
 let carouselCamera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
 let carouselRenderer = new CSS3DRenderer();
+let carouselWebGLRenderer = null;
 let carouselObjects = [];
 let dockGlass = null;
 let carouselDragging = false;
@@ -124,8 +125,135 @@ let carouselDragOffset = 0;
 let carouselMoved = false;
 let carouselAnimationFrame = 0;
 
+function initializeCarouselShellRenderer() {
+  try {
+    const renderer = new THREE.WebGLRenderer({alpha: true, antialias: true, powerPreference: 'high-performance'});
+    renderer.domElement.className = 'device-shell-renderer';
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const ambientLight = new THREE.HemisphereLight(0xcfe2ff, 0x05070c, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 3.2);
+    keyLight.position.set(-620, 520, 900);
+    keyLight.target.position.set(0, 0, -100);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.left = -1400;
+    keyLight.shadow.camera.right = 1400;
+    keyLight.shadow.camera.top = 900;
+    keyLight.shadow.camera.bottom = -900;
+    keyLight.shadow.camera.near = 200;
+    keyLight.shadow.camera.far = 2400;
+    keyLight.shadow.bias = -0.00015;
+    keyLight.shadow.normalBias = 1.5;
+
+    const rimLight = new THREE.DirectionalLight(0x7aa7ff, 1.55);
+    rimLight.position.set(720, -140, 280);
+    rimLight.target.position.set(0, 0, -70);
+
+    const shadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(5000, 2600),
+      new THREE.ShadowMaterial({color: 0x000000, opacity: 0.28})
+    );
+    shadowPlane.position.z = -240;
+    shadowPlane.receiveShadow = true;
+    shadowPlane.material.depthWrite = false;
+
+    carouselScene.add(ambientLight, keyLight, keyLight.target, rimLight, rimLight.target, shadowPlane);
+    galleryRoot.prepend(renderer.domElement);
+    document.documentElement.classList.add('device-shell-webgl');
+    return renderer;
+  } catch (error) {
+    console.warn('WebGL device shells are unavailable; using the CSS depth fallback.', error);
+    document.documentElement.classList.add('device-shell-fallback');
+    return null;
+  }
+}
+
+carouselWebGLRenderer = initializeCarouselShellRenderer();
 carouselRenderer.domElement.className = 'css3d-renderer';
 galleryRoot.appendChild(carouselRenderer.domElement);
+
+const deviceShellFaceMaterial = new THREE.MeshPhysicalMaterial({
+  color: 0x101722,
+  metalness: 0.42,
+  roughness: 0.48,
+  clearcoat: 0.45,
+  clearcoatRoughness: 0.32
+});
+const deviceShellEdgeMaterial = new THREE.MeshPhysicalMaterial({
+  color: 0x596a80,
+  metalness: 0.72,
+  roughness: 0.3,
+  clearcoat: 0.72,
+  clearcoatRoughness: 0.22
+});
+
+function createRoundedShellGeometry(width, height, depth, radius, bevel) {
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  const shape = new THREE.Shape();
+  shape.moveTo(-halfWidth + radius, -halfHeight);
+  shape.lineTo(halfWidth - radius, -halfHeight);
+  shape.quadraticCurveTo(halfWidth, -halfHeight, halfWidth, -halfHeight + radius);
+  shape.lineTo(halfWidth, halfHeight - radius);
+  shape.quadraticCurveTo(halfWidth, halfHeight, halfWidth - radius, halfHeight);
+  shape.lineTo(-halfWidth + radius, halfHeight);
+  shape.quadraticCurveTo(-halfWidth, halfHeight, -halfWidth, halfHeight - radius);
+  shape.lineTo(-halfWidth, -halfHeight + radius);
+  shape.quadraticCurveTo(-halfWidth, -halfHeight, -halfWidth + radius, -halfHeight);
+
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    steps: 1,
+    curveSegments: 8,
+    bevelEnabled: true,
+    bevelSegments: 4,
+    bevelSize: bevel,
+    bevelThickness: bevel
+  });
+  geometry.computeBoundingBox();
+  geometry.translate(0, 0, -(geometry.boundingBox?.max.z || depth) - 0.8);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function updateDeviceShell(object, cardWidth, cardHeight) {
+  if (!carouselWebGLRenderer) return;
+  const shortEdge = Math.min(cardWidth, cardHeight);
+  const faceInset = 2;
+  const depth = THREE.MathUtils.clamp(shortEdge * 0.07, 12, 22);
+  const radius = THREE.MathUtils.clamp(shortEdge * 0.035, 10, 18);
+  const bevel = THREE.MathUtils.clamp(shortEdge * 0.009, 2.2, 3.4);
+  const dimensions = [cardWidth - faceInset * 2, cardHeight - faceInset * 2, depth, radius, bevel].map(Math.round);
+  const signature = dimensions.join(':');
+  let shell = object.userData.shell;
+  if (shell?.userData.signature === signature) return;
+
+  const geometry = createRoundedShellGeometry(...dimensions);
+  if (!shell) {
+    shell = new THREE.Mesh(geometry, [deviceShellFaceMaterial, deviceShellEdgeMaterial]);
+    shell.castShadow = true;
+    shell.receiveShadow = true;
+    object.add(shell);
+    object.userData.shell = shell;
+  } else {
+    shell.geometry.dispose();
+    shell.geometry = geometry;
+  }
+  shell.userData.signature = signature;
+}
+
+function renderCarouselScene() {
+  if (carouselWebGLRenderer) carouselWebGLRenderer.render(carouselScene, carouselCamera);
+  carouselRenderer.render(carouselScene, carouselCamera);
+}
+
 document.querySelector('#email-settings-host').append(emailForm);
 document.querySelector('.email-recipient-heading span')?.remove();
 document.querySelector('#email-form > .dialog-note')?.remove();
@@ -455,16 +583,18 @@ function receiveAudioPacket(session, data) {
   const sampleFrames = Math.floor(pcm.byteLength / 4);
   if (!sampleFrames) return;
   if (session.audioExpectedPTS !== undefined && pts + 1_000_000 < session.audioExpectedPTS) {
-    session.audioExpectedPTS = undefined;
-    session.audioNextTime = context.currentTime + 0.06;
+    resetAudioSchedule(session, context, pts);
   }
   if (session.audioExpectedPTS !== undefined && pts < session.audioExpectedPTS - 1_000) return;
-  if (session.audioNextTime && session.audioNextTime - context.currentTime > 0.28) {
-    session.audioNextTime = context.currentTime + 0.06;
-    session.audioExpectedPTS = pts;
+  if (session.audioNextTime && (session.audioNextTime < context.currentTime - 0.04 || session.audioNextTime - context.currentTime > 0.16)) {
+    resetAudioSchedule(session, context, pts);
   }
-  const gapUs = session.audioExpectedPTS === undefined ? 0 : Math.max(0, pts - session.audioExpectedPTS);
-  const startAt = Math.max(context.currentTime + 0.02, session.audioNextTime || context.currentTime + 0.06) + gapUs / 1_000_000;
+  let gapUs = session.audioExpectedPTS === undefined ? 0 : Math.max(0, pts - session.audioExpectedPTS);
+  if (gapUs > 120_000) {
+    resetAudioSchedule(session, context, pts);
+    gapUs = 0;
+  }
+  const startAt = Math.max(context.currentTime + 0.015, session.audioNextTime || context.currentTime + 0.04) + gapUs / 1_000_000;
   const buffer = context.createBuffer(2, sampleFrames, 48000);
   const left = buffer.getChannelData(0);
   const right = buffer.getChannelData(1);
@@ -475,9 +605,21 @@ function receiveAudioPacket(session, data) {
   const source = context.createBufferSource();
   source.buffer = buffer;
   source.connect(context.destination);
+  if (!session.audioSources) session.audioSources = new Set();
+  session.audioSources.add(source);
+  source.onended = () => session.audioSources?.delete(source);
   source.start(startAt);
   session.audioNextTime = startAt + buffer.duration;
   session.audioExpectedPTS = pts + sampleFrames * 1_000_000 / 48000;
+}
+
+function resetAudioSchedule(session, context, pts) {
+  for (const source of session.audioSources || []) {
+    try { source.stop(); } catch (_) {}
+  }
+  session.audioSources?.clear();
+  session.audioNextTime = context.currentTime + 0.04;
+  session.audioExpectedPTS = pts;
 }
 
 async function loadDeviceSettings(serial) {
@@ -641,6 +783,7 @@ function renderDevices() {
   const previous = carouselObjects;
   carouselObjects = [];
   for (const object of previous) {
+    object.userData.shell?.geometry.dispose();
     carouselScene.remove(object);
     object.element.remove();
   }
@@ -652,6 +795,7 @@ function renderDevices() {
     deviceDock.classList.remove('hidden');
     deviceDock.classList.add('empty-dock');
     currentName.textContent = '未选择设备';
+    renderCarouselScene();
     return;
   }
   deviceDock.classList.remove('empty-dock');
@@ -799,7 +943,7 @@ function closeDeviceFullscreen() {
 }
 
 function layoutCarousel() {
-  if (!carouselObjects.length) { carouselRenderer.render(carouselScene, carouselCamera); return; }
+  if (!carouselObjects.length) { renderCarouselScene(); return; }
   const width = galleryViewport.clientWidth;
   const height = galleryViewport.clientHeight;
   const phoneLayout = isPhoneLayout();
@@ -814,6 +958,7 @@ function layoutCarousel() {
   const cardHeight = Math.round(Math.max(180, Math.min(preferredHeight, availableHeight * (compactLayout ? 0.84 : 0.9))));
   const verticalOffset = (height - dockTop) / 2;
   carouselRenderer.setSize(width, height);
+  carouselWebGLRenderer?.setSize(width, height, false);
   carouselCamera.aspect = width / Math.max(1, height);
   const verticalFOV = THREE.MathUtils.degToRad(carouselCamera.fov);
   carouselCamera.position.z = height / (2 * Math.tan(verticalFOV / 2));
@@ -823,7 +968,7 @@ function layoutCarousel() {
     const offset = index - continuousCenter;
     const magnitude = Math.abs(offset);
     const scale = carouselScale(magnitude);
-    const angle = Math.atan(offset * 1.2);
+    const angle = carouselAngle(offset);
     const session = sessions.get(object.userData.card.serial);
     const videoAspectRatio = session?.videoAspectRatio || 1080 / 2400;
     const rotateLandscapeVideo = phoneLayout && videoAspectRatio > 1;
@@ -833,9 +978,11 @@ function layoutCarousel() {
     object.element.style.width = `${Math.round(cardWidth)}px`;
     object.element.style.setProperty('--phone-video-width', `${cardHeight}px`);
     object.element.style.setProperty('--phone-video-height', `${Math.round(cardWidth)}px`);
+    object.element.style.setProperty('--card-specular-x', `${50 - Math.sin(angle) * 34}%`);
     object.element.classList.toggle('phone-rotate-video', rotateLandscapeVideo);
     object.rotation.set(0, -angle, 0);
     object.scale.setScalar(scale);
+    updateDeviceShell(object, cardWidth, cardHeight);
     // Leave a small safety margin for CSS perspective and borders while
     // accounting for the narrower projection of cards turned toward center.
     const projectedFactor = Math.max(0.72, Math.abs(Math.cos(angle)));
@@ -861,18 +1008,18 @@ function layoutCarousel() {
     const shadowProgress = centerProgress * centerProgress * (3 - 2 * centerProgress);
     // At the center rotation is exactly zero; every card turns continuously
     // with the drag and side cards face inward toward the center.
-    object.position.set(rawPositions[index] - interpolatedCenter, verticalOffset, -magnitude * 36);
-    object.element.style.boxShadow = [
-      `0 ${34 + 8 * shadowProgress}px ${90 + 20 * shadowProgress}px rgba(0,0,0,${0.55 + 0.07 * shadowProgress})`,
-      `0 0 ${55 * shadowProgress}px rgba(93,151,239,${0.18 * shadowProgress})`,
-      `inset 0 1px 0 rgba(255,255,255,${0.18 + 0.11 * shadowProgress})`,
-      `inset 1px 0 0 rgba(255,255,255,${0.07 + 0.02 * shadowProgress})`,
-      `inset 0 -1px 0 rgba(255,255,255,${0.035 + 0.005 * shadowProgress})`
-    ].join(',');
+    object.position.set(rawPositions[index] - interpolatedCenter, verticalOffset, -magnitude * 48);
+    object.element.style.boxShadow = `0 ${18 + 6 * shadowProgress}px ${48 + 14 * shadowProgress}px rgba(0,0,0,${0.28 + 0.08 * shadowProgress})`;
     object.element.classList.toggle('center-card', index === centerIndex);
     object.element.style.pointerEvents = magnitude <= 2 ? 'auto' : 'none';
   });
-  carouselRenderer.render(carouselScene, carouselCamera);
+  renderCarouselScene();
+}
+
+function carouselAngle(offset) {
+  const magnitude = Math.abs(offset);
+  const angle = 46 * (1 - Math.exp(-1.05 * magnitude));
+  return Math.sign(offset) * THREE.MathUtils.degToRad(angle);
 }
 
 function carouselScale(magnitude) {
@@ -893,7 +1040,7 @@ function carouselSpread(width = galleryViewport.clientWidth) {
     const neighbor = carouselObjects[neighborIndex];
     if (!neighbor) return null;
     const offset = neighborIndex < centerIndex ? -1 : 1;
-    const projectedFactor = Math.max(0.72, Math.abs(Math.cos(Math.atan(offset * 1.2))));
+    const projectedFactor = Math.max(0.72, Math.abs(Math.cos(carouselAngle(offset))));
     const scale = carouselScale(1);
     return Math.max(minimumSpacing, centerHalf + neighbor.element.offsetWidth * scale * projectedFactor / 2 + gap);
   };

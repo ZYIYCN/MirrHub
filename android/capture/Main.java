@@ -30,6 +30,7 @@ public final class Main {
     private static final int FLAG_AUDIO_ERROR = 1 << 29;
     private static final byte[] ANNEX_B_START_CODE = new byte[] {0, 0, 0, 1};
     private static Object shellContext;
+    private static volatile Object activeVideoCodec;
 
     private static final class VideoSize {
         final int width;
@@ -209,6 +210,7 @@ public final class Main {
 
             codecClass.getMethod("start").invoke(codec);
             codecStarted = true;
+            activeVideoCodec = codec;
             displayWatcher = new DisplayWatcher(context, videoOutput, sourceWidth, sourceHeight);
             try {
                 displayWatcher.start();
@@ -286,6 +288,9 @@ public final class Main {
                 }
             }
             if (codec != null) {
+                if (activeVideoCodec == codec) {
+                    activeVideoCodec = null;
+                }
                 if (codecStarted) {
                     try {
                         codec.getClass().getMethod("stop").invoke(codec);
@@ -301,6 +306,18 @@ public final class Main {
             }
             videoOutput.flush();
         }
+    }
+
+    static void requestKeyFrame() throws Exception {
+        Object codec = activeVideoCodec;
+        if (codec == null) {
+            throw new IllegalStateException("video encoder is not ready");
+        }
+        Class<?> bundleClass = Class.forName("android.os.Bundle");
+        Object parameters = bundleClass.getConstructor().newInstance();
+        bundleClass.getMethod("putInt", String.class, int.class)
+                .invoke(parameters, "request-sync", 0);
+        codec.getClass().getMethod("setParameters", bundleClass).invoke(codec, parameters);
     }
 
     private static Object startAudioCapture() throws Exception {
