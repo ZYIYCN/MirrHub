@@ -137,7 +137,7 @@ function initializeCarouselShellRenderer() {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    const ambientLight = new THREE.HemisphereLight(0xcfe2ff, 0x05070c, 1.35);
+    const ambientLight = new THREE.HemisphereLight(0xd8dde6, 0x05070c, 1.05);
     const keyLight = new THREE.DirectionalLight(0xffffff, 3.2);
     keyLight.position.set(-620, 520, 900);
     keyLight.target.position.set(0, 0, -100);
@@ -152,7 +152,7 @@ function initializeCarouselShellRenderer() {
     keyLight.shadow.bias = -0.00015;
     keyLight.shadow.normalBias = 1.5;
 
-    const rimLight = new THREE.DirectionalLight(0x7aa7ff, 1.55);
+    const rimLight = new THREE.DirectionalLight(0xb9c2cf, 0.32);
     rimLight.position.set(720, -140, 280);
     rimLight.target.position.set(0, 0, -70);
 
@@ -187,11 +187,11 @@ const deviceShellFaceMaterial = new THREE.MeshPhysicalMaterial({
   clearcoatRoughness: 0.32
 });
 const deviceShellEdgeMaterial = new THREE.MeshPhysicalMaterial({
-  color: 0x596a80,
-  metalness: 0.72,
-  roughness: 0.3,
-  clearcoat: 0.72,
-  clearcoatRoughness: 0.22
+  color: 0x242c38,
+  metalness: 0.36,
+  roughness: 0.62,
+  clearcoat: 0.16,
+  clearcoatRoughness: 0.58
 });
 
 function createRoundedShellGeometry(width, height, depth, radius, bevel) {
