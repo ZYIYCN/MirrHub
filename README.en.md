@@ -236,14 +236,14 @@ git push github v1.0.1
 
 Version tags cannot be reused; increment the version if that tag already exists.
 
-To build images manually, open **Actions → Manual multi-architecture build → Run workflow** in the GitHub repository. When the run completes, open that workflow run and download `mirrhub-manual-images` from its **Artifacts** section. Extract it to get `mirrhub-linux-amd64.tar.gz` and `mirrhub-linux-arm64.tar.gz`. Load the matching archive on a Linux Docker host, for example:
+To build images manually, open **Actions → Manual multi-architecture build → Run workflow** in the GitHub repository. When the run completes, open that workflow run and download `mirrhub-manual-images` from its **Artifacts** section. Extract GitHub's Artifact download package to get the uncompressed Docker image archives `mirrhub-linux-amd64.tar` and `mirrhub-linux-arm64.tar`. Load the matching archive on a Linux Docker host, for example:
 
 ```sh
-docker load -i mirrhub-linux-amd64.tar.gz
+docker load -i mirrhub-linux-amd64.tar
 docker image ls mirrhub
 ```
 
-Use `mirrhub-linux-arm64.tar.gz` on an ARM64 host. The image tags in the archives include the triggering commit SHA and architecture. Manual build artifacts are attached only to that Actions run and retained for 14 days; they are not pushed to GHCR, do not update `latest`, and are not added to a GitHub Release. Production publishing remains restricted to `v*` version tags.
+Use `mirrhub-linux-arm64.tar` on an ARM64 host. Both manual archives contain the image tag `mirrhub:latest`; commit SHAs and architectures are no longer included in image tags. Manual build artifacts are attached only to that Actions run and retained for 14 days; they are not pushed to GHCR or added to a GitHub Release. Production publishing remains restricted to `v*` version tags. Release filenames and archived image tags include the version, for example `mirrhub-v1.0.0-linux-amd64.tar` and `ghcr.io/zyiycn/mirrhub:v1.0.0`.
 
 ## Support and license
 

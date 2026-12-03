@@ -236,14 +236,14 @@ git push github v1.0.1
 
 版本标签不可复用；若该标签已存在，请递增版本号。
 
-需要手动构建镜像时，可进入 GitHub 仓库的 **Actions → Manual multi-architecture build → Run workflow**。构建完成后，打开这次 workflow run 页面，在 **Artifacts** 区域下载 `mirrhub-manual-images`，解压后会得到 `mirrhub-linux-amd64.tar.gz` 和 `mirrhub-linux-arm64.tar.gz`。在对应架构的 Linux Docker 主机上加载，例如：
+需要手动构建镜像时，可进入 GitHub 仓库的 **Actions → Manual multi-architecture build → Run workflow**。构建完成后，打开这次 workflow run 页面，在 **Artifacts** 区域下载 `mirrhub-manual-images`，解压 GitHub 提供的 Artifact 下载包后会得到未压缩的 Docker 镜像归档 `mirrhub-linux-amd64.tar` 和 `mirrhub-linux-arm64.tar`。在对应架构的 Linux Docker 主机上加载，例如：
 
 ```sh
-docker load -i mirrhub-linux-amd64.tar.gz
+docker load -i mirrhub-linux-amd64.tar
 docker image ls mirrhub
 ```
 
-ARM64 主机使用 `mirrhub-linux-arm64.tar.gz`。归档中的镜像标签包含触发构建的 commit SHA 和架构。手动构建产物只附在本次 Actions 运行中，保留 14 天；不会推送 GHCR、更新 `latest`，也不会加入 GitHub Release。正式发布仍只能由 `v*` 版本标签触发。
+ARM64 主机使用 `mirrhub-linux-arm64.tar`。两个手动构建归档中的镜像标签均为 `mirrhub:latest`，不再包含 commit SHA 或架构。手动构建产物只附在本次 Actions 运行中，保留 14 天；不会推送 GHCR，也不会加入 GitHub Release。正式发布仍只能由 `v*` 版本标签触发，发布产物文件名和归档内镜像标签均包含版本号，例如 `mirrhub-v1.0.0-linux-amd64.tar` 和 `ghcr.io/zyiycn/mirrhub:v1.0.0`。
 
 ## 帮助与许可
 

@@ -25,7 +25,7 @@ jobs:
           context: .
           platforms: linux/amd64
           push: false
-          tags: mirrhub:manual-${{ github.sha }}-linux-amd64
+          tags: mirrhub:latest
           outputs: type=docker,dest=/tmp/mirrhub-linux-amd64.tar
           cache-from: type=gha,scope=manual-amd64
           cache-to: type=gha,mode=max,scope=manual-amd64
@@ -36,23 +36,24 @@ jobs:
           context: .
           platforms: linux/arm64
           push: false
-          tags: mirrhub:manual-${{ github.sha }}-linux-arm64
+          tags: mirrhub:latest
           outputs: type=docker,dest=/tmp/mirrhub-linux-arm64.tar
           cache-from: type=gha,scope=manual-arm64
           cache-to: type=gha,mode=max,scope=manual-arm64
 
-      - name: Compress Docker image archives
+      - name: Prepare Docker image archives
         run: |
+          set -euo pipefail
           mkdir -p manual-build-artifacts
-          gzip -1 -c /tmp/mirrhub-linux-amd64.tar > manual-build-artifacts/mirrhub-linux-amd64.tar.gz
-          gzip -1 -c /tmp/mirrhub-linux-arm64.tar > manual-build-artifacts/mirrhub-linux-arm64.tar.gz
+          cp /tmp/mirrhub-linux-amd64.tar manual-build-artifacts/mirrhub-linux-amd64.tar
+          cp /tmp/mirrhub-linux-arm64.tar manual-build-artifacts/mirrhub-linux-arm64.tar
 
       - name: Upload downloadable image archives
         uses: actions/upload-artifact@v4
         with:
           name: mirrhub-manual-images
           path: |
-            manual-build-artifacts/mirrhub-linux-amd64.tar.gz
-            manual-build-artifacts/mirrhub-linux-arm64.tar.gz
+            manual-build-artifacts/mirrhub-linux-amd64.tar
+            manual-build-artifacts/mirrhub-linux-arm64.tar
           if-no-files-found: error
           retention-days: 14
